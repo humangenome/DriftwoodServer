@@ -161,8 +161,11 @@ if [[ $SKIP_VERSION_CHECK -eq 0 ]]; then
   # Pass the tag through the same env CI uses, so the tag-vs-<Version> compare in
   # assert-version.sh actually runs locally instead of being skipped.
   GITHUB_REF_NAME="$TAG" GITHUB_REF_TYPE=tag "$ROOT/tools/ci/assert-version.sh"
+  # A release must hold the release before it (Security, 2026-11-26): v0.1.18 was cut off
+  # master, and a release packaged from a commit without it would quietly drop its fix.
+  "$ROOT/scripts/check-previous-tag.sh" "$TAG" HEAD || die "the previous release is not in this commit's history"
 else
-  say "SKIPPING version assert (dev packaging) -- never do this for a real release"
+  say "SKIPPING version assert and previous-release check (dev packaging) -- never do this for a real release"
 fi
 
 # ---------------------------------------------------------------------------
