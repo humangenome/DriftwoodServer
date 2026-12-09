@@ -2,10 +2,18 @@
 
 All notable changes to DriftwoodServer are recorded here.
 
-## [Unreleased]
+## [0.1.19] - 2026-12-09
+
+### Added
+
+- Self-hosting: set `steamWebApiKeyFile` in `appsettings.json` to turn on the Steam account check. Before, a self-hosted server had no way to turn it on.
+- Self-hosting: when How to Fish closes as it starts because it was copied straight from a Steam install, `status.json` now says so instead of giving only exit code 53.
+- The server zip now includes the licences of everything it ships, and each release carries the source code of the UnityDoorstop loader.
 
 ### Changed
 
+- A backup or an upload that would leave the server's drive with less than 2 GB free is now refused, and the owner is told why. Nothing stored is deleted to make room.
+- Before a restore, every file in the world zip is checked. A file that is damaged or cut short, a name Windows can't save as a normal file, or a path outside the Saves folder stops the restore, and the world isn't changed.
 - A world zip that would unpack to more than 64 MB, or that holds more than 1,000 files, is now refused before the server stops, so the world keeps running.
 - If a folder the server keeps saves or backups in points somewhere else, a restore, backup or upload now stops and nothing is changed.
 - Chat replies and console output use plainer words. Command names are unchanged.

@@ -16,6 +16,19 @@ internal sealed class HostApplication
     // service manager or scheduled task set to restart on failure sees a failure, not a clean exit.
     public bool Refused { get; private set; }
 
+    // Since game 1.0.10, How to Fish's exe carries Steam's launcher check. A copy taken straight from
+    // a Steam install closes at once with this code when anything but Steam starts it (seen on a
+    // self-host run on 2026-11-06), so the reason names that instead of only the number.
+    internal const int SteamWrapperExitCode = 53;
+    internal const string SteamWrapperWords =
+        "How to Fish closed as it started (exit code 53). A copy taken straight from a Steam install does this when it is started outside Steam.";
+
+    // The status reason when the game ended before its world loaded.
+    internal static string WorldLoadExitReason(int exitCode) =>
+        exitCode == SteamWrapperExitCode
+            ? SteamWrapperWords
+            : $"This server stopped while loading its world (exit code {exitCode}).";
+
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(_options.StateRoot);
@@ -228,7 +241,7 @@ internal sealed class HostApplication
         {
             if (game.HasExited)
             {
-                Refuse($"This server stopped while loading its world (exit code {await game.ExitTask.ConfigureAwait(false)}).", pinnedBuildId, game.Id);
+                Refuse(WorldLoadExitReason(await game.ExitTask.ConfigureAwait(false)), pinnedBuildId, game.Id);
                 return null;
             }
             ReadinessDocument? readiness = ReadinessDocument.TryRead(_options.ReadinessPath);

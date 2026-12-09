@@ -104,8 +104,7 @@ Copy [`appsettings.example.json`](appsettings.example.json) from the folder you 
 - `authToken`: the admin password for this server's Console tab and World backups in the Driftwood app. Set one. Without it, neither works.
 - `gamePort`: the UDP port players connect to. `httpPort` stays `0`: the status and admin port then takes the port directly above `gamePort` on its own.
 - `discordWebhookUrl` (optional): see [Settings](#settings).
-
-Optional: put a Steam Web API key in `SteamWebApiKeyFile` (see protocol/config.md) and the server checks with Steam that each joining player owns the Steam account they claim.
+- `steamWebApiKeyFile` (optional): the path to a text file that holds only your [Steam Web API key](https://steamcommunity.com/dev/apikey). With it, the server checks with Steam that each joining player owns the Steam account they claim.
 
 Leave `worldName` alone once the server has run. Renaming it later starts a fresh world under the new name; the old world stays in `Saves\` under the old one.
 

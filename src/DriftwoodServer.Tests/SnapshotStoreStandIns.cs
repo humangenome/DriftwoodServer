@@ -1,7 +1,7 @@
 using System;
 
 // The few game and loader members SnapshotStore touches, standing in so the real store runs in a test.
-// The world flush always succeeds and nothing here starts or ends a game.
+// The world flush succeeds unless a test swaps Flush, and nothing here starts or ends a game.
 namespace DriftwoodHost
 {
     internal static class Plugin
@@ -18,7 +18,9 @@ namespace DriftwoodHost
 
     internal static class WorldLifecycle
     {
-        internal static bool FlushForSnapshot() => true;
+        internal static Func<bool> Flush = () => true;
+
+        internal static bool FlushForSnapshot() => Flush();
     }
 }
 
