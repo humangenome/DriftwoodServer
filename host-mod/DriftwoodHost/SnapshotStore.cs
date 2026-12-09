@@ -131,12 +131,26 @@ namespace DriftwoodHost
 			}
 
 			string saveFailure;
-			if (!MainThread.Run(WorldLifecycle.FlushForSnapshot, 15000, out saveFailure))
+			Exception saveError = null;
+			bool flushed = false;
+			bool ran = MainThread.Run(() =>
+			{
+				// An exception stays here: its text can carry the server's paths, so it goes to the host
+				// log and the owner gets the fixed sentence (Security, 2026-11-19).
+				try { flushed = WorldLifecycle.FlushForSnapshot(); }
+				catch (Exception exception) { saveError = exception; }
+			}, 15000, out saveFailure);
+			if (saveError != null)
+			{
+				failure = Unexpected("World backup save", saveError);
+				return false;
+			}
+			if (!ran || !flushed)
 			{
 				// Refuse rather than snapshot anyway. An unflushed snapshot is the stale-archive
 				// trap above, and a customer who is told "could not save" will retry; one handed
 				// a silently stale backup will not.
-				failure = "the world could not be saved before the snapshot (" + saveFailure + ")";
+				failure = "the world could not be saved before the snapshot (" + (ran ? "the game refused the request" : saveFailure) + ")";
 				return false;
 			}
 
@@ -320,6 +334,8 @@ namespace DriftwoodHost
 							Plugin.Log?.LogError("World restore refused: " + SnapshotFiles.LastLinkProblem + "; nothing was changed.");
 						else if (failure == SnapshotFiles.UnexpectedWords)
 							Plugin.Log?.LogError("World restore failed: " + SnapshotFiles.LastFailureDetail + "; nothing was changed.");
+						else if (SnapshotFiles.LastRefusalDetail != null)
+							Plugin.Log?.LogWarning("World restore refused: " + SnapshotFiles.LastRefusalDetail + "; nothing was changed.");
 						return false;
 					}
 					if (!ReconcileWorldName(pending, out failure)) { Discard(pending); return false; }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using DriftwoodHost;
@@ -14,7 +15,9 @@ namespace DriftwoodServer.Tests;
 // and swapped into the save folder at the next start. These prove the caps on what an archive may
 // unpack to, and that a link or junction at any folder the restore uses stops it with nothing
 // changed. A folder link here is a real junction on Windows (mklink /J) and a directory symbolic
-// link elsewhere.
+// link elsewhere. The free-space probe and the refusal detail are static and other tests swap the
+// probe, so these run in the store's collection, one at a time.
+[Collection("Snapshot store")]
 public class RestoreImportTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "dw-restore-" + Guid.NewGuid().ToString("N"));
@@ -176,14 +179,234 @@ public class RestoreImportTests : IDisposable
     public void Restore_KeepsOnlyBareFileNamesInsideTheStagedFolder()
     {
         LiveWorld();
-        string archive = Zip("restore.zip", ("Driftwood.txt", "restored"), ("../../escape.txt", "x"), ("nested/deeper/inner.txt", "y"));
+        string archive = Zip("restore.zip", ("Driftwood.txt", "restored"), ("nested/deeper/inner.txt", "y"), (@"other\folder\side.txt", "z"));
 
         Assert.True(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure), failure);
-        Assert.True(File.Exists(Path.Combine(Pending, "escape.txt")));
         Assert.True(File.Exists(Path.Combine(Pending, "inner.txt")));
+        // '\' is a separator in a zip on every system, not part of a file name.
+        Assert.True(File.Exists(Path.Combine(Pending, "side.txt")));
+        Assert.Equal(new[] { "Driftwood.txt", "inner.txt", "side.txt" },
+            Directory.GetFiles(Pending).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+    }
+
+    // ---- Security's restore set (2026-11-17): refused before anything is written ----------------
+
+    [Theory]
+    [InlineData("../../escape.txt")]
+    [InlineData(@"..\..\escape.txt")]
+    [InlineData("Saves/../../escape.txt")]
+    [InlineData("/escape.txt")]
+    [InlineData(@"\escape.txt")]
+    [InlineData(@"\\server\share\escape.txt")]
+    [InlineData("C:escape.txt")]
+    [InlineData(@"C:\escape.txt")]
+    [InlineData("CON")]
+    [InlineData("con.txt")]
+    [InlineData("NUL")]
+    [InlineData("aux.sav")]
+    [InlineData("PRN")]
+    [InlineData("COM1.txt")]
+    [InlineData("lpt9")]
+    [InlineData("COM0")]
+    [InlineData("COM\u00B9.txt")]
+    [InlineData("LPT\u00B3")]
+    [InlineData("CONIN$")]
+    [InlineData("conout$.txt")]
+    [InlineData("CON .txt")]
+    [InlineData("Saves/NUL/Driftwood.txt")]
+    [InlineData("Driftwood.txt.")]
+    [InlineData("Driftwood.txt ")]
+    [InlineData("Saves./Driftwood.txt")]
+    [InlineData("Driftwood.txt:hidden")]
+    [InlineData("Drift*wood.txt")]
+    [InlineData("Drift\u0001wood.txt")]
+    public void Restore_AnEntryWindowsCannotStoreAsAPlainFileInsideTheFolderIsRefusedBeforeAnythingIsWritten(string entry)
+    {
+        LiveWorld();
+        OneSnapshot();
+        string archive = Zip("refused.zip", ("Driftwood.txt", "restored"), (entry, "x"));
+        string before = Tree(_instance);
+
+        Assert.False(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure));
+        Assert.Equal("Your world is safe. That zip is damaged. Make the zip again and upload it.", failure);
+        Assert.StartsWith("zip entry 2: ", SnapshotFiles.LastRefusalDetail);
+        Assert.DoesNotContain("escape", SnapshotFiles.LastRefusalDetail);
+        Assert.False(Directory.Exists(Pending));
+        Assert.Equal(before, Tree(_instance));
         Assert.False(File.Exists(Path.Combine(_root, "escape.txt")));
-        Assert.False(File.Exists(Path.Combine(_instance, "escape.txt")));
-        Assert.False(File.Exists(Path.Combine(_snapshots, "escape.txt")));
+    }
+
+    [Theory]
+    [InlineData("Driftwood.txt")]
+    [InlineData("Saves/Driftwood.txt")]
+    [InlineData(@"Saves\Driftwood.txt")]
+    [InlineData("./Driftwood.txt")]
+    [InlineData("Saves/../Driftwood.txt")]
+    [InlineData("CONSOLE.txt")]
+    [InlineData("com10.txt")]
+    [InlineData("Driftwood.leaderboard.json")]
+    [InlineData("local.txt")]
+    public void Restore_OrdinaryNamesStillStage(string entry)
+    {
+        LiveWorld();
+        string archive = Zip("ok.zip", (entry, "restored"));
+
+        Assert.True(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure), failure);
+        Assert.Null(SnapshotFiles.LastRefusalDetail);
+        Assert.Single(Directory.GetFiles(Pending));
+    }
+
+    [Fact]
+    public void Restore_AnEntryThatHoldsLessThanItStatesIsRefused()
+    {
+        LiveWorld();
+        // A compressed entry of 1,000 bytes whose headers say 100,000: the reader ends the entry where its
+        // data ends, so only the count shows it was cut short.
+        string archive = Path.Combine(_root, "short.zip");
+        using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        using (Stream entry = zip.CreateEntry("Driftwood.txt", CompressionLevel.Optimal).Open())
+        {
+            entry.Write(Encoding.ASCII.GetBytes(new string('a', 1000)));
+        }
+        Assert.Equal(2, PatchUncompressedSize(archive, 100_000u));
+        string saves = Tree(_saves);
+
+        Assert.False(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure));
+        Assert.Equal("Your world is safe. That zip is damaged. Make the zip again and upload it.", failure);
+        Assert.Equal("zip entry 1: it holds 1000 bytes but states 100000", SnapshotFiles.LastRefusalDetail);
+        Assert.False(Directory.Exists(Pending));
+        Assert.Equal(saves, Tree(_saves));
+    }
+
+    [Theory]
+    [InlineData(CompressionLevel.NoCompression)]
+    [InlineData(CompressionLevel.Optimal)]
+    public void Restore_AnEntryWhoseDataDoesNotMatchItsChecksumIsRefused(CompressionLevel level)
+    {
+        LiveWorld();
+        string archive = Path.Combine(_root, "crc.zip");
+        using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            using (Stream entry = zip.CreateEntry("Driftwood.txt", level).Open())
+                entry.Write(Encoding.ASCII.GetBytes("restored world"));
+        }
+        // The same data, sizes left honest, only the checksum the zip states changed (local header and
+        // central directory both).
+        byte[] bytes = File.ReadAllBytes(archive);
+        int patched = 0;
+        for (int i = 0; i + 4 <= bytes.Length; i++)
+        {
+            uint signature = BitConverter.ToUInt32(bytes, i);
+            int at = signature == 0x04034b50 ? i + 14 : signature == 0x02014b50 ? i + 16 : -1;
+            if (at < 0) continue;
+            uint stated = BitConverter.ToUInt32(bytes, at);
+            BitConverter.GetBytes(stated ^ 0x00010000u).CopyTo(bytes, at);
+            patched++;
+        }
+        Assert.Equal(2, patched);
+        File.WriteAllBytes(archive, bytes);
+        string saves = Tree(_saves);
+
+        Assert.False(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure));
+        Assert.Equal("Your world is safe. That zip is damaged. Make the zip again and upload it.", failure);
+        // This runtime's reader does not check the checksum itself (nor does the game's Mono), so the
+        // refusal is ours.
+        Assert.Equal("zip entry 1: its data does not match its CRC-32", SnapshotFiles.LastRefusalDetail);
+        Assert.False(Directory.Exists(Pending));
+        Assert.Equal(saves, Tree(_saves));
+    }
+
+    [Fact]
+    public void Restore_ChecksumMatchesForEveryEntryOfAGoodZip()
+    {
+        LiveWorld();
+        var entries = new List<(string, string)>();
+        for (int i = 0; i < 20; i++) entries.Add(("world" + i + ".txt", new string((char)('a' + i), 1000 + i * 4099)));
+        string archive = Zip("good.zip", entries.ToArray());
+
+        Assert.True(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure), failure);
+        Assert.Equal(20, Directory.GetFiles(Pending).Length);
+        Assert.Equal(new string('t', 1000 + 19 * 4099), File.ReadAllText(Path.Combine(Pending, "world19.txt")));
+    }
+
+    [Fact]
+    public void Restore_AZipThatStatesMoreThanTheCapIsRefusedBeforeAnythingIsWritten()
+    {
+        LiveWorld();
+        // States 64 MB + 1 in its headers and holds only a few bytes: refused from the directory alone.
+        string archive = Path.Combine(_root, "states-big.zip");
+        using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            using (var writer = new StreamWriter(zip.CreateEntry("Driftwood.txt").Open())) writer.Write("restored");
+            using (Stream filler = zip.CreateEntry("filler.txt", CompressionLevel.NoCompression).Open())
+                filler.Write(new byte[16]);
+        }
+        byte[] bytes = File.ReadAllBytes(archive);
+        int central = 0;
+        for (int i = 0; i + 4 <= bytes.Length; i++)
+        {
+            if (BitConverter.ToUInt32(bytes, i) != 0x02014b50) continue;
+            if (++central == 2) BitConverter.GetBytes((uint)SnapshotFiles.MaxUnpackedBytes).CopyTo(bytes, i + 24);
+        }
+        File.WriteAllBytes(archive, bytes);
+
+        Assert.False(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure));
+        Assert.Equal("Your world is safe. That zip holds more than 64 MB, far more than a How to Fish world. Zip only the Saves folder and try again.", failure);
+        Assert.StartsWith("zip entry 2: the zip states more than", SnapshotFiles.LastRefusalDetail);
+        Assert.False(Directory.Exists(Pending));
+    }
+
+    [Fact]
+    public void Restore_AnUnpackThatWouldLeaveTheDriveUnderTheFloorIsRefused()
+    {
+        LiveWorld();
+        OneSnapshot();
+        string archive = Zip("restore.zip", ("Driftwood.txt", "restored"));
+        long stated = "restored".Length;
+        string before = Tree(_instance);
+        Func<string, long?> probe = SnapshotFiles.FreeBytes;
+        try
+        {
+            SnapshotFiles.FreeBytes = _ => SnapshotFiles.FreeSpaceFloorBytes + stated - 1;
+            Assert.False(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out string failure));
+            Assert.Equal("Your world is safe. It wasn't replaced because the server's drive is too full to back it up first. Free up space, or ask your host.", failure);
+            Assert.False(Directory.Exists(Pending));
+            Assert.Equal(before, Tree(_instance));
+
+            // Exactly at the floor is enough room.
+            SnapshotFiles.FreeBytes = _ => SnapshotFiles.FreeSpaceFloorBytes + stated;
+            Assert.True(SnapshotFiles.Stage(archive, _instance, _snapshots, _saves, out failure), failure);
+        }
+        finally { SnapshotFiles.FreeBytes = probe; }
+    }
+
+    [Theory]
+    [InlineData("Driftwood.txt", null)]
+    [InlineData("a/b/c.txt", null)]
+    [InlineData("a/../b.txt", null)]
+    [InlineData("..", "its path leaves the folder it unpacks into")]
+    [InlineData("a/../../b.txt", "its path leaves the folder it unpacks into")]
+    [InlineData("//x", "its path starts at the top of a drive or a network share")]
+    [InlineData("nul.tar.gz", "a part of its name is a Windows device name")]
+    [InlineData("Lpt1 ", "a part of its name ends in a dot or a space")]
+    [InlineData("x|y", "its name has a character Windows can't store in a file name")]
+    public void EntryNameProblem_ReadsBothSeparatorsAndEveryPart(string name, string? expected)
+    {
+        Assert.Equal(expected, SnapshotFiles.EntryNameProblem(name));
+    }
+
+    private static int PatchUncompressedSize(string archive, uint size)
+    {
+        byte[] bytes = File.ReadAllBytes(archive);
+        int patched = 0;
+        for (int i = 0; i + 4 <= bytes.Length; i++)
+        {
+            uint signature = BitConverter.ToUInt32(bytes, i);
+            if (signature == 0x04034b50) { BitConverter.GetBytes(size).CopyTo(bytes, i + 22); patched++; }   // local header
+            if (signature == 0x02014b50) { BitConverter.GetBytes(size).CopyTo(bytes, i + 24); patched++; }   // central directory
+        }
+        File.WriteAllBytes(archive, bytes);
+        return patched;
     }
 
     public static TheoryData<string> RestorePlaces => new()
