@@ -47,6 +47,8 @@ Optional. With nobody on, the world stands still and the server uses much less C
 - [Git](https://git-scm.com/downloads) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), both free. Step 4 uses both, and DriftwoodServer.exe needs .NET 10 every time it runs.
 - Two open ports: one UDP port for the game, plus the TCP port directly above it
 
+**Known problem:** since How to Fish 1.0.10, a copy taken straight from Steam can close as DriftwoodServer.exe starts it (exit code 53), because the game checks that Steam started it. We don't have a tested fix yet. If you see exit code 53 in step 7, the steps below can't get past it.
+
 ## Set it up
 
 ### 1. Make the folders
