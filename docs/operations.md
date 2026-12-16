@@ -12,7 +12,7 @@ You start DriftwoodServer.exe from a console, a scheduled task or a control pane
 4. Waits until the world has loaded, then prints `DRIFTWOOD_HOSTING`.
 5. Zips the world into `Backups\` after every stop.
 
-It exits with code 0 after a stop you asked for, and with code 4 when the server won't start or the game stopped unexpectedly, so a scheduled task can restart it on failure.
+It exits with code 0 after a stop you asked for, and with code 4 when the server won't start or the game stopped unexpectedly, so a service manager can start it again.
 
 ## Stopping
 
@@ -57,7 +57,7 @@ Both save the world first. `--snapshot` can only do that when `authToken` is set
 
 Nothing in either folder is deleted for you. A backup the app takes is refused when it would leave less than 2 GB free on the drive.
 
-To go back to a zip in `Backups\`, upload it in the app's World backups window with **Upload save**, then start the server again.
+To go back to a zip in `Backups\`, upload it with **Upload save** in the app's World backups window while the server runs. The server stops, and loads that world at the next start.
 
 ## CPU use
 
