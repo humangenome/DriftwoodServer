@@ -305,7 +305,7 @@ All notable changes to DriftwoodServer are recorded here.
   `PlayerManager` from a client-context callback (`Player.OnStartClient`) that a
   headless host never runs for a remote player - the ghost client deliberately never
   enters the world - so every identity feature was reading a list that stays empty on
-  exactly the machine this product ships to. Proven live on the canary: a player
+  exactly the machine this product ships to. Seen on a running server: a player
   standing in the world, transport count 1, roster empty. The host now reads the
   server's own connection table (`ServerManager.Clients`), where the game itself puts
   every owned player object with its SteamID64 set server-side before ownership is
@@ -346,7 +346,7 @@ All notable changes to DriftwoodServer are recorded here.
 - Discord alerts, opt-in via a webhook: joins and leaves (with real names once the Steam
   Web API key is in place), boss kills, island moves, and blocked players who tried to come
   back. The webhook comes from `<instance root>\Driftwood\discord-webhook.txt` (the
-  customer's own file, which survives config rewrites) or `[Discord] WebhookUrl` in the
+  server owner's own file, which survives config rewrites) or `[Discord] WebhookUrl` in the
   plugin config; only a genuine Discord webhook URL is accepted, so the field can never
   point the server's outbound requests at an arbitrary machine. Fail-soft throughout: a
   dead webhook drops alerts with one warning and affects nothing else, and no join, page
@@ -381,9 +381,8 @@ All notable changes to DriftwoodServer are recorded here.
 
 - The supervisor now writes `steam_appid.txt` into the game folder before every launch. Without
   that file the game's Steam wrapper quits during boot - exit code 0, clean log - so a server
-  built by following the README's self-hosting guide failed on its very first start: the fleet's installer
-  writes the file, but a self-host install had nobody to do it. Found by executing the
-  self-hosting walkthrough end to end on a clean machine.
+  built by following the README's self-hosting guide failed on its very first start, because
+  nothing wrote the file. Found by following the self-hosting guide end to end on a clean machine.
 - `appsettings.example.json` now ships `httpPort: 0`, which the self-hosting guide already
   documented as the value to keep. The old example value of 22004 could never host: the
   supervisor's own health endpoint claimed the port before the game loaded, and the host mod -
@@ -472,11 +471,11 @@ All notable changes to DriftwoodServer are recorded here.
   left the method unresolved, so it was never patched, never counted missing, and the server came
   up presenting a port with a spawn-path guard that had never been installed.
 - A frame cap far below the network tick rate refuses the start, and a cap merely below it warns.
-  The floor existed only in the supervisor, which is not what runs in production.
+  The floor existed only in the supervisor.
 - A configured join password refuses the start. Nothing enforces one - these hosts accept any
   client that knows the address - so a server with a password set would have come up open while
   the panel believed it was locked.
-- One authentication scheme on the API, and it is the family's HMAC signature over
+- One authentication scheme on the API, an HMAC signature over
   `METHOD\npath\ntimestamp\nsha256(body)`, keyed by the sha256 digest of the API token, with a
   five-minute window and a replay guard. The static bearer token it also used to accept is gone:
   two schemes on one API is how one of them ends up unimplemented, which is what had happened -
