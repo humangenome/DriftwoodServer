@@ -1,99 +1,77 @@
 # Running a Driftwood server
 
-## What starts what
+The setup steps are in the [README](../README.md#set-it-up). This page covers what happens after that.
 
-Whatever starts `DriftwoodServer` owns its lifecycle: you at a console, a scheduled task, or a hosting
-panel. `DriftwoodServer` owns the game process, writes the host mod's configuration, verifies the pinned build before
-anything runs, and refuses rather than starting a server that cannot host.
+## What DriftwoodServer.exe does
 
-```
-you    ->  DriftwoodServer --config appsettings.json
-             |-- verifies the pinned build (game code hash + Steam's install record)
-             |-- writes BepInEx/config/com.humangenome.driftwood.host.cfg
-             |-- starts the game with -batchmode -nographics, working directory = game root
-             |-- reads host-ready.json and refuses to report Hosting on anything else
-             `-- serves /health, and snapshots the world after a clean stop
-```
+You start DriftwoodServer.exe from a console, a scheduled task or a control panel. It starts and stops the game for you:
+
+1. Checks the game's files against the build you pinned, and refuses to start if they changed.
+2. Writes the server's settings from `appsettings.json` to `BepInEx\config\com.humangenome.driftwood.host.cfg`.
+3. Starts How to Fish without a window.
+4. Waits until the world has loaded, then prints `DRIFTWOOD_HOSTING`.
+5. Zips the world into `Backups\` after every stop.
+
+It exits with code 0 after a stop you asked for, and with code 4 when the server won't start or the game stopped unexpectedly, so a scheduled task can restart it on failure.
 
 ## Stopping
 
-Write `stop.requested` into the state directory, or stop `DriftwoodServer`, which writes it for
-you. The host mod saves, closes the transport and asks Unity to quit; the game saves once more when
-its server stops. Only if it does not go quietly does the supervisor wait for the save tree to stop
-changing and then force the process down, and it records which of those happened.
+Press `Ctrl+C`, or create a file named `stop.requested` in `host-state\`. Players see a `[Server]` line in chat, the world is saved, and the game closes. If the game doesn't close within 45 seconds (`gracefulStopSeconds`), DriftwoodServer.exe waits for the save files to stop changing and then ends it.
 
-**Never kill the game by process name.** These servers and their clients are frequently the same
-executable, so scope every match by path.
+**Never end the game by its process name.** The server and your own copy of How to Fish are both called `How to Fish.exe`. Check the path first.
 
-## Ports
+## When a server won't start
 
-| | |
+Open `host-state\status.json`. `phase` is `willNotHost`, and `reason` says why:
+
+| `reason` mentions | What happened |
 |---|---|
-| gameplay | `port`, UDP. This is the address a player connects to. |
-| status / admin | `port + 1`, TCP. The Driftwood app reads status and players here; the owner's Console tab and World window connect here. |
-| reserved | `port + 2` .. `port + 9` |
+| "closed as it started (exit code 53)" | The game copy came straight from Steam, and it closes when anything but Steam starts it. See the known problem in [What you need](../README.md#what-you-need). |
+| "the game's code has changed" | How to Fish was updated. Run `--verify-build` and pin the new values (step 5 of the README). |
+| "the game build no longer contains ..." | The update changed something the server needs. Wait for a new DriftwoodServer release. |
+| "queued an update", "not fully installed" or "last update of the game failed" | Steam was in the middle of changing the files when you copied them. Let Steam finish, then copy the game folder and the `steamapps` file again. |
+| "host mod is missing" | `BepInEx\plugins\DriftwoodHost.dll` isn't in the game folder. Repeat step 3 of the README. |
+| "did not finish loading" | The world took longer than `worldReadyTimeoutSeconds` (240). Read `host-state\unity.log`. |
+| "could not bind UDP port" or "could not open its status port" | Another program uses that port, or Windows reserved it. `netsh int ipv4 show excludedportrange udp` lists the UDP ports Windows reserved (use `tcp` for the status port). |
 
-The band is 22003 with a stride of 10. **Not 7777**: many games default to 7777, and two servers on
-one port cannot both start.
+`host-state\` also holds `host.log` (what DriftwoodServer.exe printed) and `unity.log` (the game's own log).
 
-## When a server will not start
+## Checking a copy without starting it
 
-Read one file: `host-state\status.json`, which the supervisor writes. `phase` is `willNotHost` and
-`reason` is one plain sentence. It carries the supervisor's own checks (the build pin, a Steam update in
-progress, a missing or wrong host mod, a server that stopped unexpectedly) and repeats the host mod's
-reason from `host-ready.json` beside it. When the build pin refuses, the game never starts, so
-`host-ready.json` may still describe the previous run. The common reasons:
-
-| Reason mentions | What happened |
-|---|---|
-| "the game build no longer contains ..." | Steam updated the game and the host mod needs rebuilding against the new build. The named methods are the ones that moved. |
-| "queued an update" / "not fully installed" / "last update ... failed" | Steam is midway through changing the game files. Let it finish, then re-verify. |
-| "the game's code has changed" | Same as the first, caught by the code hash rather than by a missing method. |
-| "saves would be shared with every other server" | The save redirect did not take. **Do not start it anyway**: two servers would overwrite each other's world. |
-| "the world did not finish loading" | The port has already been closed. The server reports as down, which is the correct answer. |
-| "could not bind UDP port" | Something else holds the port. Check `netsh int ipv4 show excludedportrange`: Windows NAT reserves runtime port ranges and re-grabs them on every boot. |
-
-## Checking a server without starting it
-
-```
-DriftwoodServer --verify-build appsettings.json
+```powershell
+C:\Driftwood\my-server\bin\DriftwoodServer.exe --verify-build C:\Driftwood\my-server\appsettings.json
 ```
 
-Prints the installed game's code hash and Steam's build id, and exits non-zero if they do not match
-the pin.
+Prints the hash of the game's code and Steam's build number, and whether they match what you pinned.
 
 ## Backups
 
-```
-DriftwoodServer --snapshot appsettings.json
-```
+There are two kinds, in two folders:
 
-Asks the running server to save, waits for the save tree to settle, zips it, and then **reads the
-archive back** to confirm the world file is in it. A snapshot that would not restore the world is
-reported as a failure rather than written and forgotten.
+| Folder | Taken by | When |
+|---|---|---|
+| `Backups\` | DriftwoodServer.exe | After every stop, and when you run `--snapshot` |
+| `Snapshots\` | The app's World backups window and the `snapshot` console command | When you ask, and before every restore or upload |
 
-## Tuning: what is measured, and what it is worth
+Both save the world first. `--snapshot` can only do that when `authToken` is set. Without it, the backup holds the last auto-save and says so.
 
-All figures are idle CPU on the measurement rig (Intel i3-7100), as a percentage of one core.
-Deltas transfer between machines; the absolute numbers do not.
+Nothing in either folder is deleted for you. A backup the app takes is refused when it would leave less than 2 GB free on the drive.
 
-| Setting | Idle CPU | Worth | Ship it? |
-|---|---|---|---|
-| *(nothing, as the game runs)* | 85.3% | | |
-| `SuppressGhostHost = true` | **48.3%** | **−37 points (−43%)** | **Yes, on by default.** The host's placeholder player is a rigidbody, a buoyancy body and a replication entry stepping at 100 Hz forever, and no player should ever see it. |
-| `PauseWorldWhenEmpty = true` | **29.4%** | **−19 points (−39%)**, but superseded by `IdleFrameRate`, which reaches everything this reaches and more | **Off by default; turn it on once a retail client has been seen to join a frozen server.** A headless client already has been: the world resumed exactly once, the player spawned and moved, zero swallowed exceptions. |
-| `PhysicsStepSeconds = 0.0333` | 44.5% | −3.8 points | **No.** The game ships a 100 Hz timestep; coarsening it 3.3x buys under 8% and costs simulation fidelity in a game whose whole feel is objects moving. |
-| `NetworkTickRate = 20` | 47.0% | −1.4 points | **No.** Costs how often the world reaches players for almost nothing. |
-| **`TargetFrameRate` (50-60)** | 64.9% -> **11.8%** with a player connected | **−82% on a loaded server** | The engine ignores `Application.targetFrameRate` in batch mode, so the host pads the frame itself; check `frameLimiterActive` and `actualFrameRate`, never the engine's own value. **Do not use 30:** it is below the 50 Hz netcode tick and batches sends. Set it above the tick rate, or measure the smoothness cost first. |
-| **`IdleFrameRate = 5`** | **12.9%** | **−35 points (−73%)** | **The biggest lever there is.** Runs the server loop at 5 fps while nobody is connected and restores full rate within one frame of anybody arriving. On a faster server core that is **8.6-11.7%**. Off until a retail client has been seen to join a stood-down server. |
+To go back to a zip in `Backups\`, upload it in the app's World backups window with **Upload save**, then start the server again.
 
-**Per player, on top of whatever the idle figure is: about +15% of a core for the first and +11%
-for the second, and motion adds only about 1 point.** The cost is a body existing and being
-replicated, not what it does. A full 8-slot server lands near a whole core.
+## CPU use
 
-### The two settings that are not worth touching, and why that is worth writing down
+Measured with nobody on, on an Intel i3-7100, as a share of one core. Your numbers will differ.
 
-`PhysicsStepSeconds` and `NetworkTickRate` were built because the decompile suggested they were the
-big levers. They are not: together they buy 4 points out of 49. They stay in the config so the
-measurement is repeatable, and they stay at the game's own values so nothing pays a fidelity cost
-for a rounding error.
+| Settings in `appsettings.json` | Idle CPU |
+|---|---|
+| As in `appsettings.example.json` | 48% |
+| `pauseWorldWhenEmpty: true` | 29% |
+| `idleFrameRate: 5` | 13% |
+| Both | 1% |
+
+- **`idleFrameRate`** slows the server down to that many frames a second while nobody is on. It goes back to full speed when someone joins.
+- **`pauseWorldWhenEmpty`** saves the world and stops it while nobody is on. Fish, birds and items stand still until someone joins.
+- **`targetFrameRate`** caps the speed while people play. With no cap, one player used 65% of a core. With a cap of 30, 12%. Set it to 50 or more: How to Fish sends updates 50 times a second, and a lower cap can make movement choppy.
+
+Without a cap, the first player adds about 15% of a core and the second about 11%.

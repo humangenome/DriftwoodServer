@@ -189,7 +189,7 @@ The settings you can change, in `appsettings.json`. DriftwoodServer.exe rewrites
 | `friendlyFire` | `true` | Players can hurt each other, as in the game's own default |
 | `oneShotKills` | `false` | The game's own One Shot option |
 | `pauseWorldWhenEmpty` | `false` | Stand the world still while nobody is on (see [Pause when empty](#%EF%B8%8F-pause-when-empty)) |
-| `idleFrameRate` | `0` | Set it to `5` and the server runs at 5 frames a second while nobody is on, for a fraction of the CPU ([figures](docs/operations.md#cpu-use)). `0` keeps it at full speed |
+| `idleFrameRate` | `0` | How many frames a second the server runs while nobody is on. `5` uses about a quarter of the idle CPU ([figures](docs/operations.md#cpu-use)). `0` keeps it at full speed |
 | `discordWebhookUrl` | empty | A Discord webhook for joins and leaves, boss kills, island moves and blocked players trying to join. A file named `discord-webhook.txt` in `C:\Driftwood\my-server\Driftwood\` does the same and wins when both are set |
 | `pinnedBuild` | | The game build this server accepts (step 5) |
 
