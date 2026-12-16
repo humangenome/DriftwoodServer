@@ -43,8 +43,8 @@ Optional. With nobody on, the world stands still and the server uses much less C
 ## What you need
 
 - Windows 10, 11 or Server, x64
-- Your own Steam copy of How to Fish, installed. Use the latest release: its `build-check.txt` lists the game versions it was checked on.
-- [Git](https://git-scm.com/downloads) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), both free, used once in step 4
+- Your own Steam copy of How to Fish, installed
+- [Git](https://git-scm.com/downloads) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), both free. Step 4 uses both, and DriftwoodServer.exe needs .NET 10 every time it runs.
 - Two open ports: one UDP port for the game, plus the TCP port directly above it
 
 ## Set it up
@@ -87,18 +87,19 @@ Done when `winhttp.dll` and `doorstop_config.ini` sit next to `How to Fish.exe`,
 
 ### 4. Build DriftwoodServer.exe
 
-DriftwoodServer.exe starts the server, watches it and takes the backups. The release zip doesn't include it. Build it from this repo with two commands:
+DriftwoodServer.exe starts the server, watches it and takes the backups. The release zip doesn't include it. Build it from this repo in PowerShell:
 
 ```powershell
+cd C:\Driftwood
 git clone https://github.com/HumanGenome/DriftwoodServer.git
 dotnet publish DriftwoodServer/src/DriftwoodServer/DriftwoodServer.csproj -c Release -o C:\Driftwood\my-server\bin
 ```
 
 ### 5. Fill in the config and pin the build
 
-Copy [`appsettings.example.json`](appsettings.example.json) from the folder you just cloned to `C:\Driftwood\my-server\appsettings.json`, open it in any text editor, and set:
+Copy [`appsettings.example.json`](appsettings.example.json) from the folder you just cloned (`C:\Driftwood\DriftwoodServer`) to `C:\Driftwood\my-server\appsettings.json`, open it in any text editor, and set:
 
-- every path to your layout from step 1 (`instanceId` is any short name, e.g. `my-server`)
+- `INSTANCE_ID`, everywhere it appears: replace it with `my-server`, your folder name from step 1. Keep the double backslashes in the paths.
 - `steamAppsDirectory`: your `steamapps` copy from step 2, or `""` if you skipped it
 - `serverName`: what players see in the Driftwood app
 - `authToken`: the admin password for this server's Console tab and World backups in the Driftwood app. Set one. Without it, neither works.
@@ -114,18 +115,22 @@ Last, pin the game build. The server won't start until you pin the build you cop
 C:\Driftwood\my-server\bin\DriftwoodServer.exe --verify-build C:\Driftwood\my-server\appsettings.json
 ```
 
-It prints `BUILD_PIN_FAILED` and the real values:
+It prints `BUILD_PIN_FAILED`, a line that says the game's code has changed (expected this first time), and the real values:
 
 ```
-assemblySha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-steamBuildId=19842631
+assemblySha256=<64 letters and digits>
+steamBuildId=<Steam's build number>
 ```
 
-Paste both into `pinnedBuild` (`buildId` stays `""` if you skipped the steamapps copy), run it again, and expect `BUILD_PIN_OK`.
+In `pinnedBuild`, set `assemblySha256` to the first value and `buildId` to the second (leave `buildId` as `""` if you skipped the steamapps copy). Run the command again and expect `BUILD_PIN_OK`.
+
+The first lines of `build-check.txt` on the [latest release](https://github.com/HumanGenome/DriftwoodServer/releases/latest) list the `assemblySha256` values that release was checked on. If yours is one of them, the release was tested with your version of the game.
 
 When Steam updates the game: update your Steam copy, copy the game folder again, run `--verify-build` again, and paste in the new values. If the update changed something the server needs, it names what changed and won't start. Wait for the next DriftwoodServer release.
 
 ### 6. Open the ports
+
+In PowerShell opened with **Run as administrator**:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Driftwood game" -Direction Inbound -Protocol UDP -LocalPort 22003 -Action Allow
@@ -150,8 +155,9 @@ Everyone joins from the Driftwood app: add `<your address>:22003`, then **Connec
 
 ### 8. Stop, back up, keep it running
 
-- **Stop:** `Ctrl+C` in the console, or create a file named `stop.requested` in `host-state\`. Either way the world is saved before the process exits.
-- **Back up, while it runs:** `DriftwoodServer.exe --snapshot appsettings.json` saves the world and zips it into `Backups\`.
+- **Stop:** `Ctrl+C` in the console, or create a file named `stop.requested` in `host-state\`. Either way the world is saved, then zipped into `Backups\`.
+- **Back up, while it runs:** `C:\Driftwood\my-server\bin\DriftwoodServer.exe --snapshot C:\Driftwood\my-server\appsettings.json` saves the world and zips it into `Backups\`.
+- **After you restore or upload a world in the app:** the server stops so the new world can load. Run the step 7 command again.
 - **It won't start?** Read `host-state\status.json`. `reason` is one plain sentence, and the common ones are explained in [docs/operations.md](docs/operations.md). The game's own output is in `host-state\unity.log`.
 - **Survive reboots:** a Task Scheduler task, *At startup*, running the step 7 command.
 - **After a crash:** DriftwoodServer.exe writes "This server stopped unexpectedly" to `status.json` and exits. It doesn't start the game again by itself. Run the step 7 command again.
@@ -164,7 +170,7 @@ Everyone joins from the Driftwood app: add `<your address>:22003`, then **Connec
 | `gamePort` (default 22003) | UDP | the game: players connect here |
 | `gamePort + 1` | TCP | status and admin: the Driftwood app reads who is on here, and the owner's Console tab and World backups connect here |
 
-Keep 22003 and its neighbours rather than 7777: many games default to 7777, and two servers on one port fail to start.
+Keep 22003 and its neighbors rather than 7777: many games default to 7777, and two servers on one port fail to start.
 
 ## Settings
 
@@ -181,6 +187,7 @@ The settings you can change, in `appsettings.json`. DriftwoodServer.exe rewrites
 | `friendlyFire` | `true` | Players can hurt each other, as in the game's own default |
 | `oneShotKills` | `false` | The game's own One Shot option |
 | `pauseWorldWhenEmpty` | `false` | Stand the world still while nobody is on (see [Pause when empty](#%EF%B8%8F-pause-when-empty)) |
+| `idleFrameRate` | `0` | Set it to `5` and the server runs at 5 frames a second while nobody is on, for a fraction of the CPU ([figures](docs/operations.md#cpu-use)). `0` keeps it at full speed |
 | `discordWebhookUrl` | empty | A Discord webhook for joins and leaves, boss kills, island moves and blocked players trying to join. A file named `discord-webhook.txt` in `C:\Driftwood\my-server\Driftwood\` does the same and wins when both are set |
 | `pinnedBuild` | | The game build this server accepts (step 5) |
 
@@ -200,7 +207,7 @@ The host mod (`host-mod/DriftwoodHost`) compiles against the game's own assembli
 
 ## Releases
 
-Each [release](https://github.com/HumanGenome/DriftwoodServer/releases) carries `DriftwoodServer-<version>.zip`, the files step 3 copies into the game, and notes on what changed. Newer releases also carry `SHA256SUMS.txt`, the zip's SHA-256, and `build-check.txt`, the game builds the server was checked against. The full history is in [CHANGELOG.md](CHANGELOG.md). The player app's releases are on the [Driftwood repo](https://github.com/HumanGenome/Driftwood/releases).
+Each [release](https://github.com/HumanGenome/DriftwoodServer/releases) carries `DriftwoodServer-<version>.zip`, the files step 3 copies into the game, and notes on what changed. Newer releases also carry `SHA256SUMS.txt`, the zip's SHA-256, `build-check.txt`, the game builds the server was checked against, and the source code of UnityDoorstop, the loader in the zip. The full history is in [CHANGELOG.md](CHANGELOG.md). The player app's releases are on the [Driftwood repo](https://github.com/HumanGenome/Driftwood/releases).
 
 ## Contributing
 
