@@ -132,14 +132,14 @@ When Steam updates the game: update your Steam copy, copy the game folder again,
 
 ### 6. Open the ports
 
-In PowerShell opened with **Run as administrator**:
+Search for PowerShell in the Start menu, right-click it, choose **Run as administrator** and run:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Driftwood game" -Direction Inbound -Protocol UDP -LocalPort 22003 -Action Allow
 New-NetFirewallRule -DisplayName "Driftwood api"  -Direction Inbound -Protocol TCP -LocalPort 22004 -Action Allow
 ```
 
-Use your `gamePort` and `gamePort + 1` (see [Ports](#ports)). Hosting from home, forward both on your router too.
+Use your `gamePort` and `gamePort + 1` (see [Ports](#ports)). For players outside your home, also forward both to this PC on your router.
 
 ### 7. Start it
 
@@ -161,6 +161,7 @@ Everyone joins from the Driftwood app: add `<your address>:22003`, then **Connec
 - **Back up, while it runs:** `C:\Driftwood\my-server\bin\DriftwoodServer.exe --snapshot C:\Driftwood\my-server\appsettings.json` saves the world and zips it into `Backups\`.
 - **After you restore or upload a world in the app:** the server stops so the new world can load. Run the step 7 command again.
 - **It won't start?** Read `host-state\status.json`. `reason` is one plain sentence, and the common ones are explained in [docs/operations.md](docs/operations.md). The game's own output is in `host-state\unity.log`.
+- **Update DriftwoodServer:** stop the server and repeat step 3 with the new zip. Then run `git -C C:\Driftwood\DriftwoodServer pull` and the `dotnet publish` line from step 4 again. Your settings, world and backups stay.
 - **Survive reboots:** a Task Scheduler task, *At startup*, running the step 7 command.
 - **After a crash:** DriftwoodServer.exe writes "This server stopped unexpectedly" to `status.json` and exits. It doesn't start the game again by itself. Run the step 7 command again.
 - **More servers on the same machine:** repeat from step 1 in a second folder with its own ports, ten apart (22013, 22023, ...).
