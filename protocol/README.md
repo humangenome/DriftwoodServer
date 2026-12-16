@@ -1,16 +1,12 @@
-# Driftwood wire formats
+# Driftwood file and API formats
 
-Three interfaces cross a process boundary in this product, so all three are specified rather than
-described. Family policy: protocol specs are **per product**, written against this implementation.
-A `PORT FROM <sibling>` stub is a release blocker, because it points a reader at a different
-product's wire format that is only accidentally the same.
+For anyone writing a control panel or a tool that works with a DriftwoodServer. To set up a server, see the [README](../README.md).
 
-| Spec | Between |
+| Page | What it covers |
 |---|---|
-| [`readiness.md`](readiness.md) | the host mod (inside the game) and the supervisor / panel |
-| [`http-api.md`](http-api.md) | the host mod and the panel's query companion |
-| [`boot-markers.md`](boot-markers.md) | the host mod and the panel's health check |
-| [`config.md`](config.md) | the panel/supervisor (writer) and the host mod (reader) |
+| [config.md](config.md) | The settings file the host mod reads |
+| [readiness.md](readiness.md) | `host-ready.json`, the host mod's status file |
+| [http-api.md](http-api.md) | The HTTP API on the game port plus one |
+| [boot-markers.md](boot-markers.md) | Two files that prove a start went right |
 
-Keep each of these in lockstep with its source. `HostHttpApi.cs`, `Readiness.cs` and
-`BootMarkers.cs` reference these files by path in comments for exactly that reason.
+When you change one of these formats in the code, change its page in the same commit.

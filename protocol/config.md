@@ -1,136 +1,105 @@
-# The host mod's configuration file
+# The host mod's settings file
 
-`<game dir>\BepInEx\config\com.humangenome.driftwood.host.cfg`
+`<game folder>\BepInEx\config\com.humangenome.driftwood.host.cfg`
 
-Written by the panel (through `DriftwoodServer`), read by `DriftwoodHost`. **The plugin id IS the
-filename**, so if the two sides disagree about the id the file is simply never read: no error, no
-warning, and every setting silently falls back to a built-in default — the wrong port, the wrong
-slot count, and no save redirect.
+**DriftwoodServer.exe writes this file from `appsettings.json` on every start, so edits here don't last.** Change `appsettings.json` instead ([Settings](../README.md#settings)). This page is for anyone who starts the game with a tool of their own and writes this file themselves.
 
-## Sections are part of the contract, not decoration
-
-An earlier reader ignored section headers and matched keys flat. That looked tolerant and was
-actually a **structural disagreement** with the side that writes the file. Three live breaks came
-out of it, all silent:
-
-| Break | Consequence |
-|---|---|
-| `[Http] Password` collapsed onto `[Server] Password` | the API token was always empty, so **every authenticated call was rejected** — and the panel and the query companion both depend on that surface |
-| `Port` and `BindAddress` exist under more than one section | the game port and the status port silently became one value |
-| `[World] Name` was never read at all | the server loaded the wrong world |
-
-**Lookup rule:** a setting's section-qualified names are tried first, in order; a bare key is
-accepted only as a last resort and **can never outrank a sectioned match**. Any key that matched
-nothing at all is collected, logged as IGNORED at startup, and published in
-`unrecognisedConfigKeys` in the readiness document — so a future disagreement is loud at three
-levels instead of silent at one.
-
-## The file
+## Example
 
 ```ini
 [Server]
-Enabled = true
-BindAddress = 0.0.0.0          ; EMPTY binds LOOPBACK - unreachable, and the log looks healthy
-Port = 22003                   ; fleet band 22003, stride 10. NOT 7777 (nine games default there)
-MaxPlayers = 8                 ; SOLD slots. The transport is configured with MaxPlayers + 1
-StartDelaySeconds = 10
-WorldReadyTimeoutSeconds = 240
-ServerName = ...
-SaveRoot = <instance root>\Saves   ; REQUIRED - see below
-MuteAudio = true
-HostMode = true                ; a locked invariant; false is warned about and ignored
-CountHostPlayer = false
-SuppressGhostHost = true
-TargetFrameRate = 0            ; 0 = uncapped. Worth nothing on this game (see the resource profile)
-IdleFrameRate = 5              ; frame rate while nobody is connected; 0 = off. The biggest idle saving
+BindAddress = 0.0.0.0
+Port = 22003
+Slots = 8
+ServerName = Driftwood Cove
+SaveRoot = C:\Driftwood\my-server\Saves
 
 [Http]
-Port = 22004                   ; gameplay port + 1
-Password = <token>             ; the API token for every mutating route. NOT the join password.
-
-[Identity]
-SteamWebApiKeyFile = <path>    ; OPTIONAL. A file holding a Steam Web API key (32 hex chars).
-                               ; With it the host resolves player SteamIDs to real persona names
-                               ; over ISteamUser/GetPlayerSummaries - a headless box has no Steam
-                               ; client, and the game never puts names on the wire. Without it
-                               ; the roster shows stable synthetic placeholders and everything
-                               ; else works. A hosting provider points this at a machine-level
-                               ; secrets file OUTSIDE the customer's FTP jail; the key must never
-                               ; sit in a customer-readable tree.
-SteamWebApiKey = <key>         ; OPTIONAL, inline form of the same - a self-hoster's convenience
-                               ; (their box, their config file). The file form wins when both set.
-
-[Discord]
-WebhookUrl = <url>             ; OPTIONAL. Joins/leaves, boss kills, island moves and blocked-join
-                               ; attempts are posted to this Discord webhook. Unset = alerts off,
-                               ; everything else works. The customer's own file
-                               ; <instance root>\Driftwood\discord-webhook.txt OUTRANKS this key
-                               ; (first non-empty, non-# line is the URL), because a hosting panel
-                               ; rewrites this config on every start and would erase a hand-added
-                               ; value. Only a genuine Discord webhook URL is accepted (https, a
-                               ; discord.com / discordapp.com host, an /api/webhooks/ path) - the
-                               ; value can be customer-typed, and anything looser is an outbound
-                               ; request-forgery primitive. Read at boot; changes take a restart.
-AlertJoinLeave = true          ; OPTIONAL, each defaults to true. Which alerts the webhook
-AlertBoss = true               ; receives: joins and leaves, boss kills, island moves, and
-AlertIsland = true             ; blocked players who tried to come back. A missing flag is
-AlertBlocked = true            ; the default - a missing alert is a missing courtesy, never a
-                               ; missing safety, so nothing here fails closed.
-
-[Chat]
-PlayerCommands = true          ; OPTIONAL, default on. Players may type !help, !stuck, !playtime
-                               ; and !top into the game's own chat; the host answers with a
-                               ; [Server] line. Nothing to install. false = the lines are
-                               ; ordinary chat again.
-StuckCooldownSeconds = 60      ; OPTIONAL. Per-player cooldown on the !stuck teleport (the
-                               ; owner's `rescue` console command has none). 0 = no cooldown.
-
-[Leaderboard]
-Enabled = true                 ; OPTIONAL, default on. The per-player catch leaderboard
-                               ; (catches, earnings, bosses, playtime), kept at
-                               ; <SaveRoot>\<World.Name>.leaderboard.tsv beside the world save
-                               ; and published on /status as `leaderboard`. Counts identified
-                               ; players only (the client's identity claim); a player on a
-                               ; synthetic per-connection id gets no row rather than a row
-                               ; that would migrate to whoever lands that slot next.
+Port = 22004
+Password = change-me
 
 [World]
-Name = Driftwood               ; a FILENAME: the save is <SaveRoot>\<Name>.txt. Never "local".
-AutoSaveMinutes = 5            ; the game clamps 1-60
-
-[Gameplay]
-FriendlyFire = true            ; the game's own default; NOT stored in the save, so re-applied every start
-OneShotKills = false           ; likewise
-
-[Performance]
-PauseWorldWhenEmpty = false    ; lever 3, off until resumption is proven
-PhysicsStepSeconds = 0         ; 0 = leave the game's value (0.02). Not free: it is simulation fidelity
-NetworkTickRate = 0            ; 0 = leave the game's value. Not free: it is how often the world reaches players
+Name = Driftwood
+AutoSaveMinutes = 5
 
 [Paths]
-StateDirectory = <instance root>\host-state
-InstanceRoot = <instance root>
+StateDirectory = C:\Driftwood\my-server\host-state
+InstanceRoot = C:\Driftwood\my-server
 ```
 
-## `SaveRoot` is required, and there is no safe default
+Put comments on their own line, starting with `;` or `#`. A comment after a value becomes part of the value.
 
-Unity's `persistentDataPath` is **per Windows user, not per instance**, and no launch flag moves it
-— Unity resolves LocalLow through the known-folder API, which does not read the environment. On a
-fleet host every instance runs as the same account, so an unset `SaveRoot` means **every customer's
-world pools into one directory** and two servers read and write each other's saves. Silently.
+## Every setting
 
-So there is no default: a missing `SaveRoot` is a refusal to host.
+The last column is the name in `appsettings.json`. A dash means `appsettings.json` has no setting for it, so a server started with DriftwoodServer.exe uses the default.
 
-## `InstanceRoot` vs the game dir
+### [Server]
 
-```
-instance root : <...>\<dirid>                  <- Saves\, Logs\, host-state\
-game dir      : <...>\<dirid>\How to Fish      <- the executable; SteamCMD owns this
-```
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `Enabled` | `true` | `false` refuses to start | - |
+| `BindAddress` | `0.0.0.0` | The address the game port listens on | - |
+| `Port` | `22003` | Game port, UDP | `gamePort` |
+| `Slots` (or `MaxPlayers`) | `8` | Most players at once, 1 to 100 | `slots` |
+| `StartDelaySeconds` | `10` | Wait before the world loads, 0 to 300 | - |
+| `WorldReadyTimeoutSeconds` | `240` | How long the world may take to load, 30 to 1800 | `worldReadyTimeoutSeconds` |
+| `ServerName` | empty | The name the Driftwood app shows. Empty shows the world name | `serverName` |
+| `SaveRoot` | none | **Required.** The save folder, as a full path | `saveRoot` |
+| `MuteAudio` | `true` | Keeps the game silent on the server | - |
+| `CountHostPlayer` | `false` | Counts the server's own connection as a player | - |
 
-The install **nests**. Saves and the boot markers live under the instance root, **outside** the game
-dir, deliberately — a SteamCMD validate must never be able to own or delete them.
+### [Http]
 
-If `InstanceRoot` is absent the mod uses the parent of the game dir, which is correct for the
-standard layout. It is written explicitly anyway, because without a resolvable `Logs\` the mod
-cannot write the markers the panel asserts on, and **every server would report Stopped**.
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `Port` | game port + 1 | Status and admin port, TCP | `httpPort` |
+| `Password` | empty | The admin password. Empty turns off every route that needs it. Players don't use it to join | `authToken` |
+
+### [World] and [Gameplay]
+
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `[World] Name` | `Driftwood` | The world's file name: `<SaveRoot>\<Name>.txt`. Not `local`, which the game uses itself | `worldName` |
+| `[World] AutoSaveMinutes` | `5` | 1 to 60 | `autoSaveMinutes` |
+| `[Gameplay] FriendlyFire` | `true` | Players can hurt each other | `friendlyFire` |
+| `[Gameplay] OneShotKills` | `false` | The game's One Shot option | `oneShotKills` |
+
+### [Host] and [Performance]
+
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `[Host] SuppressGhostHost` | `true` | Keeps the server's own character out of the world | `suppressGhostHost` |
+| `[Performance] TargetFrameRate` | `0` | Frame rate cap. `0` is no cap, otherwise 20 to 1000 | `targetFrameRate` |
+| `[Performance] IdleFrameRate` | `0` | Frame rate while nobody is on. `0` is off, otherwise 1 to 1000 | `idleFrameRate` |
+| `[Performance] PauseWorldWhenEmpty` | `false` | Saves the world and stops it while nobody is on | `pauseWorldWhenEmpty` |
+| `[Performance] PhysicsStepSeconds` | `0` | `0` keeps the game's own 0.01 seconds, otherwise 0.01 to 0.1. Higher saves little CPU and makes physics worse | - |
+| `[Performance] NetworkTickRate` | `0` | `0` keeps the game's own 50 a second, otherwise 10 to 128 | - |
+
+CPU figures for these are in [Running a Driftwood server](../docs/operations.md#cpu-use).
+
+### [Identity], [Discord], [Chat] and [Leaderboard]
+
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `[Identity] SteamWebApiKeyFile` | empty | A text file that holds only a Steam Web API key. Turns on the [Steam account check](http-api.md#post-apiv1identity) and real player names | `steamWebApiKeyFile` |
+| `[Identity] SteamWebApiKey` | empty | The key itself. The file wins when both are set | - |
+| `[Discord] WebhookUrl` | empty | The address Discord gives you for a webhook, `https://discord.com/api/webhooks/...`. `<server folder>\Driftwood\discord-webhook.txt` wins when both are set | `discordWebhookUrl` |
+| `[Discord] AlertJoinLeave`, `AlertBoss`, `AlertIsland`, `AlertBlocked` | `true` | Which alerts are sent | - |
+| `[Chat] PlayerCommands` | `true` | `!help`, `!stuck`, `!playtime` and `!top` in the game's chat | - |
+| `[Chat] StuckCooldownSeconds` | `60` | How long a player waits between two `!stuck`. `0` is no wait | - |
+| `[Leaderboard] Enabled` | `true` | The catch leaderboard | - |
+
+### [Paths]
+
+| Key | Default | What it does | `appsettings.json` |
+|---|---|---|---|
+| `StateDirectory` | `BepInEx\config\driftwood-state` in the game folder | Where `host-ready.json` goes and where `stop.requested` is read | `stateRoot` |
+| `InstanceRoot` | the folder above the game folder | The server folder. `Logs\`, `Snapshots\` and `Driftwood\` are made here | `instanceRoot` |
+
+## How the file is read
+
+- The section counts: `[Http] Password` and `[Server] Password` are two different settings. A key without its section still works when no key with the right section is there.
+- A key the host mod doesn't know is ignored. It's named in the log and listed in `unrecognisedConfigKeys` in [`host-ready.json`](readiness.md).
+- A setting outside its range stops the start, with the reason in `host-ready.json`.
+- A join password (`[Server] Password` or `JoinPassword`) also stops the start, because Driftwood servers can't check one yet.
+- `SaveRoot` has no default on purpose. Without it, every server on the same Windows account would save into one folder and overwrite the others.

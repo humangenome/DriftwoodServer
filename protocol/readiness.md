@@ -1,53 +1,75 @@
 # `host-ready.json`
 
-Written by the host mod into its configured state directory, atomically (temp file plus rename), on
-every state change and at least every two seconds while running.
+The host mod writes this file into its state folder (`host-state\` in the README's setup) every time something changes, and at least every two seconds while it runs. Each write replaces the whole file at once, so you never read half of one.
 
-## Why it exists
+Use it to tell whether players can join. The game port opens before the world has loaded, so an open port or a running game doesn't prove that.
 
-The gameplay port binds before the world exists. Process-alive, port-listening and "the HTTP
-endpoint answered" are therefore all equally true of a server whose entire mod stack failed to
-apply, which is why the default failure mode of this class of product is a fleet that passes every
-check and cannot be joined. This document is the only signal that distinguishes them, and something
-must actually consume it — a correct signal that nothing reads is worth zero.
+DriftwoodServer.exe reads this file and writes its own `status.json` beside it, with the same reason plus its own checks.
 
-## Fields
+## How to read it
 
-| Field | Type | Meaning |
+1. Check `timestampUtc` first. If the game freezes, the last file stays on disk and still says `Hosting`. DriftwoodServer.exe treats a file older than 30 seconds as unknown (`readinessStaleSeconds`).
+2. Use `worldRunning` to decide whether the server is up, not `phase`.
+3. If `bootAssertionsPassed` is false or `patchesFailed` isn't empty, the start failed.
+4. `players` is `-1` when the number isn't known. Never read that as an empty server.
+5. If `schema` isn't `1`, the format has changed. Don't guess.
+
+## Is it up?
+
+| Field | Type | What it says |
 |---|---|---|
-| `schema` | int | Currently `1`. Increment on any breaking change; readers must reject an unknown schema rather than best-effort parse it. |
-| `product` | string | Always `Driftwood`. |
-| `pluginVersion` / `gameVersion` | string | The host mod's version and the game's `Application.version`. |
-| `timestampUtc` | ISO-8601 | When this document was written. **A stale document is not a healthy server** — a wedged game process leaves its last document on disk saying `Hosting` forever. Readers treat anything older than their staleness window as unknown. |
-| `phase` | enum | `Starting` \| `Hosting` \| `WillNotHost` \| `Stopping` \| `Stopped`. |
-| `reason` | string | One plain sentence, readable by a support person who has never seen the code. On `WillNotHost` this is the whole diagnosis. |
-| **`worldRunning`** | bool | **The only field a consumer should branch on for health.** True only when the server is started, the world object exists, the island is loaded and no island load is in flight. |
-| `serverStarted`, `localClientStarted`, `worldObjectPresent`, `islandLoaded`, `islandLoading` | bool | The components of `worldRunning`, published so a failure is diagnosable without the log. |
-| `port`, `slots` | int | The gameplay port and the number of **sold** slots. |
-| `transportMaxClients` | int | What the transport is actually enforcing. Normally `slots + 1`: the host's own loopback connection occupies a transport slot and is never sold. A value equal to `slots` means the reservation is missing and the server would admit one player fewer than it sold; the transport default of `4095` means the limit never took effect at all. |
-| `connectedTransportClients` | int | Raw transport connections, including the host's own. |
-| `players` | int | Connected players as a customer would count them (`connectedTransportClients` minus the host's own) **when `worldRunning` is true**, and **`-1` = UNKNOWN otherwise**. Zero is what marks a server empty and an empty server gets reaped, so a loading, wedged or stopped server never publishes a zero. |
-| `worldName`, `saveDirectory` | string | The loaded world and the directory it actually resolved to — not the one that was requested. |
-| `ghostHostSuppressed` | bool | True when the host's own placeholder player was not spawned. |
-| `bootAssertionsPassed` | bool | Every required guard installed, config validated, save root redirected and slot limit read back in force. |
-| `displayNamesResolved` | bool | False once any connected player's display name came from a placeholder rather than a real source. |
-| `steamNameResolution` | string | One sentence from the Steam Web API name resolver: `off (...)` (no key configured, or an unusable one — the roster keeps placeholders), `ok (N resolved this run)`, or `failing (reason)` (retrying with backoff). Answers "why are the names placeholders" from the panel instead of from a log dive. |
-| `blockedPlayers` | int | Entries on the owner's block list. Zero is the normal state. |
-| `effectiveBindAddress`, `effectiveTargetFrameRate` | string, int | Read back from the engine, not echoed from the config. |
-| `actualFrameRate` | number | The server's **measured** frame rate over the last ~512 frames. If it sits well below `effectiveTargetFrameRate`, the cap is not what is limiting this server and no frame-cap tuning will change its cost. |
-| `frameTimeMeanMs`, `frameTimeP95Ms`, `frameTimeWorstMs` | number | Frame-time spread. The world simulation runs off the same loop, so a stalled frame is a stalled world for every connected player — a spike invisible to the average is exactly what "the server feels laggy" is made of. |
-| `swallowedTotal` | int | Total exceptions swallowed by the two deliberate swallow patches since start. **Expected to be 0.** A rising number is a broken feature wearing a seatbelt, not a handled edge case. |
-| `swallowed` | array | Per-method `{method, total, peakPerSecond, lastException}`. |
-| `identityVerified`, `identityUnverified`, `identityRefused`, `identityUnchecked` | int | Identity claims since start by how the Steam ticket check went (0.1.14+): verified by Steam; accepted without a check for an id never verified here (no ticket, no key, Steam unreachable); refused (someone else's ticket, a rejected ticket, or an unprovable claim for an id verified here before); accepted unchecked for an id verified here before, from its last verified address, while the check could not run. |
-| `logLinesHeldBack` | int | Error and warning lines the log guard kept out of the game's log since start (0.1.13+). The same line is written at most 5 times a minute and no more than 300 error and warning lines a minute in all; for the rest the log gets one summary line a minute with the count. **Expected to be 0 or small.** A number that keeps climbing is a game error repeating every frame: the log stays small, the fault is still there. |
-| `patchesApplied` / `patchesMissing` / `patchesFailed` / `featuresStoodDown` | string[] | The boot report. `patchesApplied` is what the patch library confirmed it patched, not what was requested. |
-| `roster` | string[] | `"<steamid>:<displayname>"` per connected player, excluding the host. |
-| `unrecognisedConfigKeys` | string[] | Every key in the config file that matched no setting. Non-empty means the panel and the mod disagree about a name, and something the panel wrote is not in force. |
+| **`worldRunning`** | bool | **True only when the world has loaded and players can join.** |
+| `phase` | text | `Starting`, `Hosting`, `WillNotHost`, `Stopping` or `Stopped` |
+| `reason` | text | One plain sentence. With `WillNotHost`, it's why the server didn't start |
+| `timestampUtc` | date | When this file was written |
+| `schema`, `product` | number, text | `1` and `Driftwood` |
+| `pluginVersion`, `gameVersion` | text | The host mod's version and How to Fish's version |
+| `serverStarted`, `localClientStarted`, `worldObjectPresent`, `islandLoaded`, `islandLoading` | bool | The steps behind `worldRunning`. The first false one shows where a start is stuck |
+| `bootAssertionsPassed` | bool | Every needed change to the game went in, and the settings, save folder and player limit were read back |
+| `uptimeSeconds` | number | Seconds since this start |
 
-## Reader rules
+## Players
 
-1. Branch on `worldRunning`, never on `phase == "Hosting"` alone and never on the port.
-2. Check `timestampUtc` freshness before trusting anything else.
-3. `patchesFailed` non-empty, or `bootAssertionsPassed` false, is a failed start.
-4. `players` is only meaningful when `worldRunning` is true. See `http-api.md` for the
-   unknown-versus-zero rule, which is a safety property, not a formatting choice.
+| Field | Type | What it says |
+|---|---|---|
+| `players` | number | Players on the server, or `-1` when the world isn't running |
+| `slots` | number | The player limit you set |
+| `transportMaxClients` | number | The limit the game's network layer uses. It should be `slots` + 1, because the server's own connection takes one |
+| `connectedTransportClients` | number | Every connection, the server's own included |
+| `roster` | list | `"<SteamID64>:<name>"` for each player |
+| `displayNamesResolved`, `steamNameResolution` | bool, text | Whether every player has a real name, and why not |
+| `identityVerified`, `identityUnverified`, `identityRefused`, `identityUnchecked` | number | How [Steam account checks](http-api.md#post-apiv1identity) went since the start |
+| `blockedPlayers` | number | Entries on the block list |
+
+## World
+
+| Field | Type | What it says |
+|---|---|---|
+| `worldName`, `saveDirectory` | text | The world and the save folder really in use |
+| `gameDir`, `instanceRoot`, `logsDirectory` | text | The folders the host mod found |
+| `island`, `islandTotal`, `islandUnlocked` | number | The crew's island (counted from 1), how many there are, and how many are unlocked. `0` is unknown |
+| `wallet` | number | The crew's shared money, or `-1` when unknown |
+| `playerChatCommands`, `discordAlerts`, `leaderboardState` | text | `on`, `ok`, `off` or `failing`, with the reason |
+| `leaderboard` | list | The top ten, in [this format](http-api.md#the-catch-leaderboard) |
+
+## Speed
+
+| Field | Type | What it says |
+|---|---|---|
+| `effectiveTargetFrameRate`, `frameLimiterActive` | number, bool | The frame rate cap in force, and whether it's working |
+| `actualFrameRate` | number | Measured over about the last 512 frames |
+| `frameTimeMeanMs`, `frameTimeP95Ms`, `frameTimeWorstMs` | number | How long a frame takes. A high worst time is a stall every player feels |
+| `effectivePhysicsStepSeconds`, `effectiveNetworkTickRate`, `effectiveBindAddress` | number, number, text | The values in force |
+| `loopIdling`, `idleTransitions` | bool, number | Whether the server is slowed down because nobody is on, and how often that changed |
+| `worldPaused`, `worldResumeCount`, `worldSavesOnPause`, `worldSaveOnPauseFailures` | bool, number | Pause when empty: on now, times resumed, saves made before a pause, and saves that failed |
+
+## Problems
+
+| Field | Type | What it says |
+|---|---|---|
+| `patchesApplied`, `patchesMissing`, `patchesFailed` | list | Changes to the game that went in, weren't found, or failed |
+| `featuresStoodDown` | list | Features that are off because this game version doesn't fit them |
+| `gameApiDrift` | list | Game functions that changed shape since this release was built. Normally empty |
+| `unrecognisedConfigKeys` | list | Settings in the file that the host mod doesn't know |
+| `swallowedTotal`, `swallowed` | number, list | Game errors the host mod caught, in all and per function. Should be 0 |
+| `logLinesHeldBack` | number | Repeated error lines left out of the log. The same line is written at most 5 times a minute, and 300 error lines a minute in all. If this keeps rising, the game is failing over and over |
