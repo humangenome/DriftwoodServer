@@ -1,426 +1,280 @@
-# Host HTTP API
+# HTTP API
 
-Served by the host mod (`DriftwoodHost`) on **gameplay port + 1**, TCP, bound to `0.0.0.0`.
+The host mod answers HTTP on the **game port plus one**, TCP (22004 for a server on 22003). The Driftwood app uses it for the online badge, the Console tab and World backups, and a control panel can use it the same way. How to Fish servers don't answer Steam's server query, so this is also how a tool checks whether a server is online.
 
-This game runs as no Steam game server at all, so there is **no A2S responder and no query port**.
-This endpoint is the A2S replacement *and* the only thing a player's Driftwood launcher can ask
-whether a server is up.
+Requests and replies are JSON, except for the world zips. There's no HTTPS.
 
-It is written on a raw `TcpListener`, not `HttpListener`. An `HttpListener` wildcard prefix needs a
-URL ACL and throws without one; the previous implementation caught that and fell back to a
-loopback-only prefix, logging success. On a port that faces players, that fallback is invisible and
-total — every launcher reads Offline while the panel, on loopback, sees a perfectly healthy host.
+## Routes
 
-## Two audiences, and that is the whole design
-
-| audience | reaches it from | routes |
+| Route | Who can call it | What it does |
 |---|---|---|
-| the hosting panel and the supervisor | `127.0.0.1` | `/status`, `/save` |
-| the player's Driftwood launcher | the open internet | `/health`, `/players`, `/manifest`, `/console`, `/snapshots*` |
+| `GET /api/v1/health` | anyone | Is the server online, its name and player count |
+| `GET /api/v1/players` | anyone | Player names and time on the server |
+| `GET /api/v1/manifest` | anyone | The mods the server has loaded |
+| `POST /api/v1/identity` | anyone with a game connection | Tells the server which Steam account is joining |
+| `GET /api/v1/status` | signed, or from the same computer | Everything a control panel needs, Steam IDs included |
+| `POST /api/v1/save` | signed, or from the same computer | Saves the world now |
+| `POST /api/v1/console` | signed | Runs one console command |
+| `GET /api/v1/snapshots` | signed | Lists the backups |
+| `POST /api/v1/snapshots` | signed | Saves the world and takes a backup |
+| `GET /api/v1/snapshots/{id}/download` | signed | Downloads a backup |
+| `POST /api/v1/snapshots/{id}/restore` | signed | Restores a backup, then stops the server |
+| `POST /api/v1/snapshots/import-restore` | signed | Uploads a world zip and restores it, then stops the server |
 
-**A SteamID64 never leaves the box unauthenticated.** `/status` publishes the roster as
-`"<steamid64>:<name>"` and is **loopback-only** unless the caller signs. `/players` publishes names
-and connect durations and nothing else. They are two payloads built by two serializers, not one
-payload behind a flag — a flag can be wrong; a serializer that never receives the id cannot leak it.
+Any other path is `404`. The routes anyone can call never return a Steam ID.
 
-## Auth: HMAC, and only HMAC
+## Signing a request
+
+Send two headers:
 
 ```
 X-Driftwood-Timestamp: <unix seconds>
-X-Driftwood-Signature: hex(HMACSHA256(sha256(AuthToken), "METHOD\n<path>\n<ts>\n<sha256hex(body)>"))
+X-Driftwood-Signature: <signature>
 ```
 
-- The HMAC **key is the raw 32-byte sha256 digest** of `AuthToken`, not its hex text.
-- `<path>` is the URL path only — no host, no query string.
-- Signatures older or newer than **300 seconds** are refused, and each signature is accepted **once**
-  (replay guard). Without that, anyone who captured one `restore` request could roll a world back.
-- `AuthToken` is the server's API secret, written into `[Http] Password` (older names such as
-  `[Server] AuthToken` are still read). An empty token makes every signed route refuse — fail-closed, and
-  logged loudly at boot.
-- **Declared body hash (0.1.11).** A signed request may also send
-  `X-Driftwood-Content-Sha256: <sha256hex(body)>`. The host then checks the signature over that
-  value before it reads the body, and refuses the request if the body does not hash to it. A
-  caller on the network **must** send it for `POST /api/v1/snapshots/import-restore` and for any
-  body over 16 KB (`428` otherwise). Small signed JSON calls without it work as before.
-- **Limits (0.1.11).** Signature headers are checked before any body is read on a signed route.
-  Bodies: 4 KB on public routes, 64 KB on JSON routes, 64 MB on the world upload; a larger
-  `Content-Length` is `413` and nothing is read. The request head must arrive within 10 seconds.
-  Connections from the box itself (the hosting panel, the supervisor) have their own pool; callers
-  on the network share another, at most 4 per address; a verified upload or snapshot download moves
-  to a small pool of its own.
-- **Wrong-signature limit (0.1.16).** Five wrong signatures with a current timestamp from one
-  address in 10 minutes turn that address away from every signed route for 1 minute, then 2, 4, up
-  to 15. A turned-away request gets `429` with `Retry-After` before any of its body is read. A right
-  signature clears the count. Not counted: a missing or malformed signature, a timestamp outside the
-  300 seconds (a clock problem), a replay. The public routes stay open, and callers on the box itself
-  are never limited. Each block writes one warning line to the host log:
-  `auth block: door=http address=<ip> blocked=<n>s after 5 wrong tries in 10 min`.
+The signature is lowercase hex:
 
-There used to be a second scheme here, a static token in `X-Driftwood-Auth`, while the launcher
-signed every request the way the rest of the family signs them. Two schemes on one API is how one of
-them ends up unimplemented, and that is exactly what had happened: the launcher's console and its
-snapshot buttons could not have authenticated to a Driftwood host at all. **The static header is
-gone.** Every caller signs — the hosting endpoint, the launcher
-(`DriftwoodHttpClient.BuildSignedRequest`), the bench rig, and the .NET supervisor.
+```
+key       = SHA256(admin password)               32 raw bytes, not hex
+text      = METHOD + "\n" + path + "\n" + timestamp + "\n" + hex(SHA256(body))
+signature = hex(HMAC-SHA256(key, text))
+```
 
-## Route table
+- The admin password is `authToken` in `appsettings.json`. With none set, every signed route answers `401`.
+- `path` has no host and no query string: `/api/v1/console`.
+- With no body, use the SHA-256 of nothing.
+- The timestamp may be up to 300 seconds off, and each signature works once.
 
-| route | auth | notes |
+To test your code: password `driftwoodgolden01`, `POST`, `/api/v1/save`, timestamp `1700000000` and no body give the signature `71de34180e92f178131f264f640c09c8cd1f6df83645eba6abf364182c403be0`.
+
+**Large requests.** Also send `X-Driftwood-Content-Sha256: <hex(SHA256(body))>`. From another computer it's required for a world upload and for any body over 16 KB. The server checks the signature before it reads the body, then checks that the body matches.
+
+## Limits
+
+| What | Limit | Reply |
 |---|---|---|
-| `GET /api/v1/health` | none | **200 only when the world is running**, else 503 |
-| `GET /api/v1/players` | none | names + durations, no ids |
-| `GET /api/v1/manifest` | none | the server's real loaded plugin set |
-| `POST /api/v1/identity` | none | a modded client claims its own SteamID64 |
-| `GET /api/v1/status` | loopback, or signed | the panel document, ids included |
-| `POST /api/v1/save` | loopback, or signed | flush the world now |
-| `POST /api/v1/console` | signed | one host command |
-| `GET /api/v1/snapshots` | signed | list |
-| `POST /api/v1/snapshots` | signed | save, then archive |
-| `GET /api/v1/snapshots/{id}/download` | signed | zip + `X-Driftwood-Sha256` |
-| `POST /api/v1/snapshots/{id}/restore` | signed | replaces the world, then ends the process |
-| `POST /api/v1/snapshots/import-restore` | signed | uploaded zip, same as above |
+| Body on a route anyone can call | 4 KB | `413` |
+| Body on other routes | 64 KB | `413` |
+| World upload | 64 MB | `413` |
+| Body hash missing on a large request | | `428` |
+| No `Content-Length` (chunked) | | `411` |
+| Wrong signatures from one address | 5 in 10 minutes | `429` with `Retry-After` |
+| Connections from other computers | 16, and 4 per address | closed |
+| Uploads and downloads at once | 4 | `503` |
 
-A trailing slash is not a different route. There is no default tier: a path that matches no row is
-404, never "allowed because nobody said otherwise".
+After 5 wrong signatures the address can't use signed routes for 1 minute, then 2, 4 and so on up to 15. A right signature clears the count. An old timestamp, a missing signature or a repeated one doesn't count. The same computer is never blocked, and the routes anyone can call keep working.
 
 ## `GET /api/v1/health`
 
 ```json
 {
   "ok": true,
-  "instance": "Driftwood",
-  "server_name": "Bob's island",
-  "driftwood_version": "0.1.0",
-  "driftwood_build": "1.0.4",
+  "instance": "Gull Rock",
+  "server_name": "Driftwood Cove",
+  "driftwood_version": "0.1.19",
+  "driftwood_build": "1.1.3",
   "gameplay_port": 22003,
-  "max_players": 8,
-  "player_count": 0,
+  "max_players": 4,
+  "player_count": 2,
   "password_protected": false,
   "phase": "Hosting"
 }
 ```
 
-**200 only when a player could actually join.** A server still loading, or wedged, answers `503`
-with the same body and `ok: false`. Answering 200 for it would put an Online badge on a server
-nobody can get into.
+`200` means players can join right now. While the world is loading, or if the server is stuck, the answer is `503` with `"ok": false` and `"player_count": -1`.
 
-The consequence worth stating: because a 200 means the world is running, `player_count` on a 200 is
-always a real number. The `-1` unknown sentinel belongs to `/status`, whose callers reap empty
-servers and must be able to tell empty from unknown.
-
-`driftwood_version` is the launcher's liveness proof — it treats an absent or empty value as
-Offline — so that field is never blank. `password_protected` is always `false`: the panel emits no
-join password and `HostConfig.Validate()` refuses to start when one is configured, so publishing
-`false` explicitly keeps the launcher's pre-flight prompt off rather than leaving it on "unknown".
-
-### The world block and player positions (0.1.3)
-
-`/status` also carries, on the same loopback-or-signed tier as the roster ids:
-
-```json
-{ "island": 2, "islandTotal": 5, "islandUnlocked": 3, "islandChanging": false,
-  "wallet": 1234, "islandCentre": [-200.0, 598.7], "islandRadius": 55.0,
-  "uptimeSeconds": 4210.5,
-  "positions": [ { "id": "7656119...", "name": "Steve", "connected_seconds": 412,
-                   "x": -196.9, "y": -1.0, "z": 612.0 } ] }
-```
-
-- `island` is 1-based, the way players count islands; `islandTotal` is the number a crew can
-  stand on; `islandUnlocked` is how far the save has progressed. `0` means unknown (the world
-  is not running). `islandChanging` is true while an island swap is loading.
-- `wallet` is the crew's ONE shared wallet; `-1` means unknown.
-- `islandCentre` is the current island's authored centre `[x, z]` and `islandRadius` its
-  authored size, so a plan-view picture of the island can be registered to `positions`.
-  `null` / `0` when no island is loaded.
-- `positions` is one entry per connected player. `x`/`y`/`z` are **absent**, not zero, for a
-  row the sampler could not place, so a consumer draws nothing rather than a dot at the
-  origin. **Never on the public routes** - where a person is standing is the same class of
-  fact as who they are.
-- `uptimeSeconds` is time since this host process started.
+`instance` is the world name, and `driftwood_build` is How to Fish's version. `password_protected` is always `false`, because Driftwood servers have no join password.
 
 ## `GET /api/v1/players`
 
 ```json
-{ "instance": "Driftwood", "count": 1,
-  "players": [ { "name": "Steve", "connected_seconds": 412, "ping_ms": 38 } ] }
+{
+  "instance": "Gull Rock",
+  "count": 1,
+  "players": [{ "name": "Wren", "connected_seconds": 412, "ping_ms": 38 }]
+}
 ```
 
-The same facts an A2S player query publishes for every other game on this fleet. `ping_ms` is
-**absent**, not zero, when this build of FishNet exposes no per-connection round-trip time — the
-launcher renders the row without it, and a fabricated number would be worse than a missing one.
-Empty while the world is not running, because a population that is unknown is not a roster.
+`ping_ms` is left out when the server can't measure it. The list is empty while the world isn't running.
 
 ## `GET /api/v1/manifest`
 
 ```json
-{ "manifest_version": 1, "instance": "Driftwood", "driftwood_version": "0.1.0",
+{
+  "manifest_version": 1,
+  "instance": "Gull Rock",
+  "driftwood_version": "0.1.19",
   "generated_unix": 1755900000,
-  "server_mods": [ { "id": "com.humangenome.driftwood.host", "name": "Driftwood Host",
-                     "version": "0.1.0", "ours": true } ],
-  "required": [], "recommended": [], "blocked": [] }
+  "server_mods": [
+    { "id": "com.humangenome.driftwood.host", "name": "Driftwood Host", "version": "0.1.19", "ours": true }
+  ],
+  "required": [],
+  "recommended": [],
+  "blocked": []
+}
 ```
 
-Public on purpose: a player needs to know what a server runs *before* they hold any credential for
-it. `server_mods` is read from BepInEx's own chainloader, so it names what is actually loaded rather
-than what happens to be on disk. The curated lists are empty on a hosted instance because
-this product ships no mod picker for this game; the launcher hides an empty curated section rather
-than rendering a card that apologises for itself.
+`server_mods` is what BepInEx really loaded. The other three lists are always empty for now.
 
-## `POST /api/v1/identity`
+## `GET /api/v1/status`
 
-Request `{"clientId": "3", "steamId": "76561197960287930", "name": "Steve", "ticket": "<hex>"}` - both
-numbers as **decimal strings**, because a SteamID64 does not survive every JSON number path. `ticket`
-(0.1.14+, optional) is a Steam Web API ticket from the player's own Steam client
-(`SteamUser.GetAuthTicketForWebApi("driftwood")`) as hex, at most 3,000 characters. Reply
-`{"ok": true}`, always: nothing in the response varies with the claim's fate, so a probe cannot
-learn who is aboard by watching this route.
+Version, phase, reason, port, slots, world and `roster` (`"<SteamID64>:<name>"`), plus:
 
-A client running DriftwoodConnect posts its own real SteamID64 the moment it connects, and the
-spawn that follows keys the player's save record on the **person** instead of on a connection
-slot (game 1.0.6 stopped sending the id, so an unmodded player's character is keyed on a
-synthetic per-connection identity and a rejoin onto a different slot lands somebody else's
-body). A client that sends nothing keeps the synthetic fallback; joining and playing never
-depend on a claim.
+```json
+{
+  "players": 1,
+  "worldRunning": true,
+  "pending_restore": "",
+  "island": 2,
+  "islandTotal": 5,
+  "islandUnlocked": 3,
+  "islandChanging": false,
+  "wallet": 1234,
+  "walletEuro": 0,
+  "islandCentre": [-200, 598.7],
+  "islandRadius": 55,
+  "uptimeSeconds": 4210.5,
+  "positions": [
+    { "id": "76561190000100001", "name": "Wren", "connected_seconds": 412, "x": -196.9, "y": -1, "z": 612 }
+  ]
+}
+```
 
-Public by necessity - the claimant holds no credential yet - and bounded by what a claim is
-allowed to say:
+- `players` is `-1` while the world isn't running. Don't treat that as an empty server.
+- `island` counts from 1. `0` means unknown.
+- `wallet` and `walletEuro` are the crew's shared money. `-1` means unknown, or a game version without euros.
+- `islandCentre` is `[x, z]`, and `null` when no island is loaded. With `islandRadius` you can place `positions` on a map picture.
+- A player the server can't place has no `x`, `y` and `z`.
+- `pending_restore` names a backup that's waiting for the next start.
+- `leaderboard`, `leaderboardState` and `playerChatCommands` are described below.
 
-- only an **issuable individual-account SteamID64** is claimable: never the host's reserved
-  identity, never the synthetic per-connection range, never a malformed id;
-- the claim must arrive **from the same IP address the claimed connection plays from**, read
-  off the HTTP socket itself, never a header. Unparseable addresses fail closed;
-- the claimed connection must be live and remote, the id must collide with nobody aboard
-  (claimed or spawned), and the **first valid claim wins for the connection's life** - it
-  cannot be swapped under a spawned character. A claim that arrives after the spawn only
-  attaches the display name;
-- claims are rate-limited and the table is bounded; a dropped claim degrades to the synthetic
-  fallback, never to an unverified identity.
+## `POST /api/v1/save`
 
-**Steam account ownership (0.1.14+).** With a ticket and a Steam Web API key configured (the same
-key the name resolver uses), the server first checks that the caller holds a live game connection
-from this address, then asks Steam whose ticket it is (`ISteamUserAuth/AuthenticateUserTicket` on
-api.steampowered.com, app 4001890, identity `driftwood`). Steam calls are limited to two tickets per
-connection and 30 per server in ten minutes.
-
-- the ticket belongs to the claimed id: **verified**, and the id and a salted hash of this address
-  are remembered in the state directory (`verified-steam-ids.txt`);
-- the ticket belongs to someone else, or Steam rejects it: **refused**;
-- no ticket (an older app), no key (a self-hosted server without one), Steam unreachable or the
-  call limit reached: **unverified**, accepted under the rules above, for an id never verified here.
-
-For an id this server has verified before:
-
-- no ticket while Steam is answering, or the call limit reached: **refused**;
-- Steam unreachable or no key: **accepted unchecked** only from the address of its last verified
-  join, otherwise **refused**.
-
-A refused player keeps the synthetic fallback and sees a `[Server]` line in chat a few seconds after
-spawning, saying why. The game has no private server chat, so the crew sees it too.
-
-The reply is `{"ok":true}` for a caller with no game connection from this address and for refusals
-about who is aboard. A caller on its own connection also gets `"claim":"accepted"` or
-`"claim":"refused"`.
-
-Before 0.1.14, and still for an id never verified on a server, a claim asserts an id the way the
-game's own 1.0.4/1.0.5 join flow did: the client states it, nothing countersigns it. The name is display-only, sanitised, and
-corrected by the Steam Web API resolver when a key is configured.
+Answers `{"saved": true}` once the world file holds the save. If it didn't work, the answer is `500` with `"saved": false` and an `error`.
 
 ## `POST /api/v1/console`
 
-Request `{"command": "status"}`, reply `{"ok": true, "output": "..."}`.
+Send `{"command": "status"}`. The answer is `{"ok": true, "output": "..."}`.
 
-A refused or unknown command answers **200 with `ok: false`** and an output line saying why, so the
-console prints a reason instead of an HTTP status.
+A command that's refused or unknown also answers `200`, with `"ok": false` and the reason in `output`.
 
-**This is a HOST console, not a game console.** The shipped How to Fish build has no admin concept,
-no ban list and no server console — its cheat commands are local and client-side. The read-side
-commands are what the host process genuinely knows; the owner actions are built by the host from
-the two primitives the game genuinely has (FishNet's server-side connection kick, and the game's
-own chat RPC invoked from the server, which every vanilla client renders as a `[Server]` line):
+| Command | What it does |
+|---|---|
+| `help` | Lists the commands |
+| `status`, `version`, `world` | The server, the versions, the world and its auto-save time |
+| `players` | Who is on, with SteamID64 and time |
+| `save` | Saves the world |
+| `snapshot`, `snapshots` | Takes a backup, lists the backups |
+| `kick <who>` | Removes a player. They can join again |
+| `block <who>`, `unblock <id>`, `blocked` | Keeps a player out, lets them back in, shows the list |
+| `say <text>` | Sends a `[Server]` line to everyone's chat |
+| `money`, `money add <n>`, `money remove <n>` | Shows or changes the crew's shared money, up to 1,000,000 at a time |
+| `island`, `island next`, `island prev`, `island set <n>` | Shows the crew's island or moves everyone. `set` unlocks the island if the crew hasn't reached it |
+| `spawn <item>` | Drops an item next to a player. Use the in-game name |
+| `killboss` | Ends the boss fight as a normal kill |
+| `rescue <who>` | Sends a player back to the island spawn |
+| `top [n]` | The catch leaderboard, 10 rows unless you say how many |
+| `audit [n]` | The last owner actions, 20 unless you say how many |
 
-```
-help  status  players  version  world  save  snapshot  snapshots
-kick  block  unblock  blocked  say  audit
-money  island  spawn  killboss
-rescue  top
-```
+- `<who>` is a SteamID64 or the name of a connected player. If two players share a name, use the SteamID64.
+- Blocks go by SteamID64, never by name. The list is in `<server folder>\Driftwood\blocklist.txt`, so a restored world doesn't undo a block. A blocked player who joins is removed within about 2 seconds. A player whose app doesn't send a Steam ID (Driftwood app older than 0.1.4) can't be matched.
+- Every command that changes something for players is written to `<server folder>\Logs\owner-actions.log`, with the time and who did it: `console` for a signed request from another computer, `panel` for one from the same computer, `chat` for a player's `!stuck`, and `server` for the block list.
+- `stop` and `restart` aren't here. Stop the server through DriftwoodServer.exe or your control panel, so the world is saved and backed up.
 
-- `players` on this console carries the **SteamID64** beside each name — the caller authenticated,
-  and the id is the only honest key for `kick` and `block`. The public `/players` route still
-  never carries an id.
-- `kick <SteamID64 or name>` removes a connected player (they can reconnect). A name must be
-  unambiguous among connected players; two players can wear the same name, so ties refuse and
-  point at the id.
-- `block <SteamID64 or name>` adds them to the server's block list, removes them if connected, and
-  keeps them out (a sweep on the roster sampler removes a blocked player within ~2 seconds of
-  connecting — the game offers no earlier hook that already knows the SteamID). `unblock <id>`
-  reverses it; `blocked` lists entries. **Blocks key on the SteamID64, never the name.** A player
-  whose client sends no identity claim (a Driftwood app older than 0.1.4) has only a per-connection id,
-  so a block cannot match them. The list
-  lives under the instance root (`Driftwood\blocklist.txt`), outside the game tree and outside
-  `Saves\`, so a validate cannot clear a ban and a world restore cannot roll one back. `ban` /
-  `unban` / `banlist` are accepted aliases.
-- `say <text>` broadcasts a `[Server]` chat line to every connected player, through the game's own
-  `OnlineChatManager` RPC with a from-id of 0 — which vanilla clients render as the server because
-  a launcher-joined client's lobby id is nil. No client mod involved.
-- `audit [n]` shows the last n owner actions (default 20). Every kick, block, unblock and
-  broadcast is recorded to `Logs\owner-actions.log` — timestamp, actor, verb, target, ok/refused,
-  detail — with the actor **transport-derived, never claimed**: `panel` for a loopback caller,
-  `console` for a remote caller that proved itself with the signed API secret, `server` for the
-  block-list sweep itself, `chat` for a player's own `!stuck` (the target column names them). "Your host kicked me for no reason" arrives in a support ticket days
-  later, and this line is the difference between an answer and a shrug.
+## `POST /api/v1/identity`
 
-The gameplay commands ride the game's own host-gated dev suite (`DazedCommands` and the managers
-under it). No player can invoke that suite on a dedicated server; the host process is the host, so
-these are owner commands with the same audit trail as everything above. Each drives the underlying
-manager directly with server-appropriate arguments, because the game's own command layer reaches
-for a local player and a camera a headless host does not have:
-
-- `money` shows the crew's ONE shared wallet (that is the game's economy model, not a
-  simplification); `money add <n>` / `money remove <n>` change it, capped at 1,000,000 per
-  command, and the game itself clamps the wallet at zero.
-- `island` shows where the crew is, 1-based; `island next` / `island prev` are the game's own
-  island moves with its own wrap-around; `island set <n>` sails everyone to a specific island and
-  unlocks it first if the crew had not reached it - the command exists for stuck-progression
-  rescues, and teleporting a crew onto a locked island would leave the save disagreeing with
-  itself. Every island move teleports the whole crew to the island spawn together; that is how
-  the game itself changes islands.
-- `spawn <item>` drops one of the game's spawnable items (the in-game name, spaces optional) next
-  to a connected player. An empty server refuses rather than dropping the item where nobody
-  stands.
-- `killboss` deals the active boss a killing blow through the same server-side HP path a real hit
-  lands, so the death, the trophy and the progression follow the game's own kill flow. Refuses in
-  a sentence when no boss is up or the boss is in an invulnerable phase.
-
-The player-facing layer, from the owner's side:
-
-- `rescue <SteamID64 or name>` sends a connected player back to the island spawn - the same
-  teleport a player gets by typing `!stuck` in chat, with the same refusals (see below), audited
-  as `rescue`.
-- `top [n]` prints the catch leaderboard: rank, name, catches, earnings, bosses, playtime and
-  best catch, ranked by earnings (default 10 rows). `leaderboard` is an alias. Also carried by
-  `/status` as `leaderboard` for a panel card.
-
-`stop`, `restart`, `op` and friends are **named refusals**: they answer with where that thing
-actually lives rather than with "unknown command", which would read as a typo. Lifecycle
-is deliberately absent — the panel's stop and restart flush the world and take a backup first, and a
-console shortcut past that ordering would be a data-safety regression dressed as a convenience.
-
-## Player chat commands (no route - the game's own chat)
-
-Players type these into the game's ordinary chat box. Vanilla clients, nothing to install:
-the game already sends every chat line to this server (`Server.SendChatMessage`, a ServerRpc
-whose only server-side job is to rebroadcast), and the host answers on the same pipe.
-
-```
-!help      the list
-!stuck     teleport yourself back to the island spawn (the shore by the wreck)
-!playtime  your time on this server, this session and in total
-!top       the catch leaderboard's top three, and your own rank
-```
-
-- A command line is **not rebroadcast** - the crew sees the server's answer, not the request.
-  Anything that is not `!` followed by a letter (`!!!`, `! hi`) is ordinary chat and passes
-  through untouched.
-- **Replies are public.** The game has no private server-to-player chat (its one server chat
-  pipe is an observers broadcast), so every answer is a `[Server]` line addressed by name that
-  everyone sees. Hence the throttle: one reply per player per 3 s and at most 12 crew-wide per
-  10 s, excess dropped silently; `!stuck` has its own per-player cooldown (`[Chat]
-  StuckCooldownSeconds`, default 60) whose refusal names the seconds remaining.
-- The sender is the player whose **transport connection** the line arrived on (a prefix on the
-  RPC reader captures it), never the id the client wrote into the message.
-- **How `!stuck` works, and what "server-authoritative" means here.** A player's position is
-  client-owned in this game - the server relays positions, it never simulates a player - and the
-  one movement primitive the game ships is a server-to-owner order, `Player.RPCTeleport`, which
-  the owning client obeys by running its own teleport and then reporting the new position flagged
-  so every other client snaps its proxy. That is exactly how an island change moves the whole crew.
-  The server decides whether and where; the client carries it out. The destination is the island's
-  authored spawn transform (`SpawnManager.PlayerSpawnPos/Rot`), the same point the game uses for a
-  fresh spawn, a respawn and an island arrival.
-- **Refusals**, all decided on server state: the world is not running; an island change is in
-  progress or finished less than 5 s ago (the game's own guard); no island is loaded; the player
-  is down (the game's own respawn is the way back); a boss fight is on (the game blocks giving up
-  during a boss for the same reason); the player is driving the boat (the client glues the driver
-  to the wheel every frame, so the teleport would be undone within a frame); cooldown.
-- Every `!stuck`, granted or refused, lands in `owner-actions.log` with actor `chat`.
-
-Off switch: `[Chat] PlayerCommands = false`. Readiness carries `playerChatCommands` as one
-sentence: `on (!help, !stuck, !playtime, !top)` / `off (...)`.
-
-## The catch leaderboard (carried by `/status`, no route of its own)
-
-`/status` and the readiness document carry `leaderboard`: the top ten rows as
+How to Fish doesn't tell the server which Steam account is joining. The Driftwood app and the DriftwoodConnect mod send it here before the player spawns, so each player loads their own character.
 
 ```json
-[{"rank":1,"steamId":"7656119...","name":"Ryan","catches":12,"earnings":3450,"bosses":1,
-  "playtimeSeconds":8040,"bestCatch":"Tuna","bestCatchWorth":800,"lastSeenUnix":1756100000}]
+{ "clientId": "3", "steamId": "76561190000100001", "name": "Wren", "ticket": "<hex>" }
 ```
 
-and `leaderboardState` as one sentence (`on (N player(s) on the board)` / `off (...)`). Ids are
-included because this surface is loopback or signed - the same trust as the roster; the public
-`/players` route never carries it.
+`clientId` and `steamId` are numbers sent as text. `ticket` is optional: a Steam Web API ticket from the player's own Steam, made with `SteamUser.GetAuthTicketForWebApi("driftwood")`, as hex and up to 3,000 characters.
 
-**Where the numbers come from** - every one a server-side event in the game's own flow:
+The server accepts the Steam ID only when:
 
-| column | event | why it is honest |
+- it's a real personal account ID,
+- the request comes from the same IP address as that game connection, and
+- nobody else on the server has that ID. If the same address already has an older connection with it (a crashed game that hasn't timed out), the older one is removed.
+
+A connection keeps the first ID it gets.
+
+The answer is `{"ok": true}`, also for a caller with no game connection, so the route can't be used to find out who is on. A player on their own connection also gets `"claim": "accepted"` or `"claim": "refused"`. A request that isn't in this format gets `400`.
+
+A refused player can still play, on a temporary character, and a `[Server]` line in chat says why.
+
+### The Steam account check
+
+With a Steam Web API key on the server (`steamWebApiKeyFile`), the server asks Steam whose ticket it is:
+
+| Ticket | First time this server sees the ID | This server has checked the ID before |
 |---|---|---|
-| catches | a fish the server hooked on player P's rod is later held by anyone | the bite is rolled by `CreatureManager.HookItem`, server-only, which ties the new fish to the rod's holder; the landing is the server's own holder write (`Item.SetSyncedHolder`). Credit goes to the angler who hooked it, not the hand that grabbed it |
-| earnings | `MoneyManager.SellItem` (the sell box, server-side) for an item whose bite this server saw; else the item's `LastHolder` | the sale is the moment the shared wallet is paid |
-| bosses | `Server.HitCreature` leaves a boss at zero HP; the player the hit names | the console's `killboss` credits nobody, deliberately |
-| playtime | seconds between consecutive roster samples in which the player was present | this server's clock, never the client's |
+| Belongs to that Steam ID | accepted | accepted |
+| Belongs to someone else, or Steam rejects it | refused | refused |
+| None (older app) | accepted, not checked | refused |
+| Steam can't be reached, or no key | accepted, not checked | accepted only from the address of the last checked join |
+| Too many checks (2 per connection, 30 per server in 10 minutes) | accepted, not checked | refused |
 
-Not claimed, because it cannot be attributed: a boss killed by an explosion (that path carries
-no player), a fish that died to a fall or a bird before anyone held it.
+The IDs a server has checked are kept in `verified-steam-ids.txt` in its state folder, each with a salted hash of the address.
 
-**Only identified players get rows.** Game 1.0.6 stopped sending a joining player's SteamID64,
-so an unmodded player is keyed on a synthetic per-connection identity - a connection SLOT that
-FishNet reuses. A row keyed on a slot would migrate to whoever lands that slot next, and a
-leaderboard that credits the wrong player is worse than none - so the board refuses every id
-below the first real SteamID64 and counts a player from the moment their client claims its real
-id (`POST /api/v1/identity`, the DriftwoodConnect claim). Until then their catches go
-unrecorded, deliberately, rather than recorded against a stranger-to-be.
+## Backups: `/api/v1/snapshots`
 
-**Where it lives:** `<SaveRoot>\<world>.leaderboard.tsv`, one tab-separated row per SteamID64,
-beside the world save - deliberately WITH the world, so a snapshot or a panel backup carries it and
-a world restored to last Tuesday shows last Tuesday's board, the same way it shows last Tuesday's
-money. The game's own loader reads only `*.txt` there. Flushed at most once a minute when
-something changed, and on shutdown. Off switch: `[Leaderboard] Enabled = false`.
+A backup is a zip of the server's save folder, kept in `<server folder>\Snapshots`. None is ever deleted for you.
 
-## `GET|POST /api/v1/snapshots...`
+- `GET /api/v1/snapshots` answers `{"snapshots": [{"id": "...", "taken_unix": 0, "size_bytes": 0, "sha256": "..."}]}`, newest first.
+- `POST /api/v1/snapshots` saves the world, takes a backup and answers `{"snapshot": {"id": "..."}}`. If the world can't be saved, or the drive would have less than 2 GB free, no backup is taken and `error` says why.
+- `GET /api/v1/snapshots/{id}/download` sends the zip, with its SHA-256 in `X-Driftwood-Sha256`.
+- `POST /api/v1/snapshots/{id}/restore` and `POST /api/v1/snapshots/import-restore` replace the world.
 
-A snapshot is a zip of the server's save directory, kept in `<instance root>\Snapshots` — beside
-`Logs\` and outside the game tree SteamCMD owns, so a validate cannot take a customer's backups.
+### How a restore works
 
-- `GET /api/v1/snapshots` → `{"snapshots":[{"id","taken_unix","size_bytes","sha256"}]}`
-- `POST /api/v1/snapshots` → `{"snapshot":{"id":"..."}}`. **Flushes the world first and refuses if
-  the flush fails.** A snapshot taken before the flush captures the file the flush was about to
-  replace — a valid-looking archive of stale data, which is the worst failure a backup can have
-  because it only shows up when it is restored.
-- `GET /api/v1/snapshots/{id}/download` → the zip, with `X-Driftwood-Sha256`.
-- `POST /api/v1/snapshots/{id}/restore` and `POST /api/v1/snapshots/import-restore`:
-  1. snapshot what is there now, so a restore is never a one-way door;
-  2. extract into a staging directory, so a corrupt archive cannot half-replace a live world;
-  3. reconcile the world **name** (below);
-  4. answer `{"ok":true}`, **then end the process**;
-  5. at the next start, before the world loads, swap the staged tree in. The old world is moved aside
-     first and put back if any step fails; a swap that cannot put it back refuses to host instead of
-     creating an empty world. (Swapping before the process ended was undone by the game's own saves.)
+1. The zip is unpacked and checked. It's refused if it's damaged, holds more than 64 MB or 1,000 files, has a path outside the folder, has a file name Windows can't save, or would leave less than 2 GB free on the drive.
+2. The world file is renamed to this server's world name if it's the only one in the zip. With several worlds and none of that name, the restore is refused.
+3. The current world is saved and backed up.
+4. The answer is `{"ok": true}`, and then the server stops.
+5. At the next start, the new world is moved into place before it loads. If that fails, the old world is put back. If even that fails, the server refuses to start instead of making an empty world.
 
-**The world-name trap.** The world a server loads is `Saves\<WorldName>.txt` and `WorldName` comes
-from the panel, not from the archive. Restore somebody's `MyIsland.txt` onto a server configured for
-`Driftwood` and the files land, the server starts, finds no `Driftwood.txt`, **creates an empty
-one** — and the customer is looking at a brand new world having just been told the restore
-succeeded. A single world file in the archive is renamed to the configured name; several, and none
-matching, is a refusal with a sentence saying so.
+A refused restore leaves the world as it was. An uploaded zip also stays in the backup list. **DriftwoodServer.exe doesn't start the server again after a restore.** Start it yourself, or have your control panel do it.
 
-**Zip slip.** Entry names are attacker-controlled — the launcher lets a player upload any zip. Every
-entry is flattened to a basename and re-resolved against the destination, and anything that lands
-outside it refuses the whole archive.
+## Player chat commands
 
-## The supervisor dependency, stated plainly
+Players type these into How to Fish's own chat:
 
-Restore needs the process to end and be brought back. The hosting panel starts it again. The .NET
-`DriftwoodServer` supervisor in this repo does not: it records "stopped unexpectedly" and exits, so on a
-self-hosted server run the start command again after a restore, and the staged world is put in place
-at that start. **Everything else in this API is independent of the open S1 question**, which is why the
-API lives in the mod: the mod is the component that is definitely on the fleet.
+| Command | What it does |
+|---|---|
+| `!help` | Lists the commands |
+| `!stuck` | Sends the player back to the island spawn |
+| `!playtime` | Their time on this server, this visit and in total |
+| `!top` | The top three on the catch leaderboard, and their own place |
+
+- The game has no private chat from the server, so everyone sees the answer. The command itself isn't shown.
+- A player gets one answer every 3 seconds, and the whole crew at most 12 in 10 seconds.
+- `!stuck` works once a minute per player. It's refused during a boss fight, while the crew is changing islands, while the player is down, and while they're driving the boat.
+
+## The catch leaderboard
+
+`leaderboard` in `/status` and in [`host-ready.json`](readiness.md) holds the top ten:
+
+```json
+[
+  {
+    "rank": 1,
+    "steamId": "76561190000100001",
+    "name": "Wren",
+    "catches": 12,
+    "earnings": 3450,
+    "bosses": 1,
+    "playtimeSeconds": 8040,
+    "bestCatch": "Tuna",
+    "bestCatchWorth": 800,
+    "lastSeenUnix": 1756100000
+  }
+]
+```
+
+- A catch counts for the player who hooked the fish, even if someone else picks it up.
+- Earnings count when the fish is sold at the sell box, for the player who caught it.
+- A boss counts for the player who lands the last hit. Bosses killed by an explosion or by `killboss` count for nobody.
+- Only players who joined with the Driftwood app or DriftwoodConnect are on the board.
+
+The board is kept beside the world in `<SaveRoot>\<world>.leaderboard.tsv`, so backups include it and a restored world brings its own board back.

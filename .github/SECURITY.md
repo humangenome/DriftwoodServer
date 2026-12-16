@@ -10,7 +10,7 @@ There is no security email address for this project. Please don't open a public 
 
 ## In scope
 
-- Getting past the admin password on a route that needs it: `/api/v1/console`, anything under `/api/v1/snapshots`, and `/api/v1/status` or `/api/v1/save` from another computer. The full list is in [protocol/http-api.md](../protocol/http-api.md#routes).
+- Getting past the admin password on a route that needs it: `/api/v1/console`, anything under `/api/v1/snapshots`, and `/api/v1/status` or `/api/v1/save` from another computer. The full list is in [the API page](https://github.com/HumanGenome/DriftwoodServer/blob/master/protocol/http-api.md#routes).
 - Loading another player's character through `POST /api/v1/identity` when the server checks Steam tickets.
 - A world zip that writes outside the server's save folder.
 - Reading or writing files outside the server's folder through a setting such as `saveRoot`, `stateRoot` or `worldName`.
