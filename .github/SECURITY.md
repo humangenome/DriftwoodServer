@@ -6,29 +6,20 @@ Report privately through GitHub's private vulnerability reporting:
 
 **https://github.com/HumanGenome/DriftwoodServer/security/advisories/new**
 
-There is no security mailing address for this project. Please do not open a public issue for a
-vulnerability.
+There is no security email address for this project. Please don't open a public issue for a vulnerability.
 
 ## In scope
 
-DriftwoodServer runs a game process on a shared host and exposes a small HTTP surface, so the
-interesting surface is anything that crosses one of those boundaries:
-
-- Authentication bypass on any mutating route of the host HTTP API (`POST /api/v1/save` and
-  anything added beside it). `GET /api/v1/status` is unauthenticated **by design** and is scoped by
-  firewall, not by the application.
-- Path traversal or arbitrary write through a configured path (`SaveRoot`, `StateRoot`,
-  `InstanceRoot`, `WorldName`).
-- Command injection through any configuration value that reaches a process launch.
-- Privilege escalation out of the supervised game process, or escaping the job object that contains
-  it.
-- Anything that lets one hosted server read or write another hosted server's world.
+- Getting past the admin password on a route that needs it: `/api/v1/console`, anything under `/api/v1/snapshots`, and `/api/v1/status` or `/api/v1/save` from another computer. The full list is in [protocol/http-api.md](../protocol/http-api.md#routes).
+- Loading another player's character through `POST /api/v1/identity` when the server checks Steam tickets.
+- A world zip that writes outside the server's save folder.
+- Reading or writing files outside the server's folder through a setting such as `saveRoot`, `stateRoot` or `worldName`.
+- A setting that makes DriftwoodServer.exe run another command.
+- Anything that lets one server read or write another server's world.
 
 ## Out of scope
 
-- Denial of service by an authenticated operator against their own server.
-- Cheating, item duplication or other in-game exploits in How to Fish itself. Report those to the
-  game's developer.
-- Vulnerabilities in the game's own code or in BepInEx. Report those upstream.
-- The unauthenticated status endpoint returning status. That is its job; the firewall is the
-  control.
+- `/api/v1/health`, `/api/v1/players` and `/api/v1/manifest` answering without a password. They're public on purpose, so the Driftwood app can show whether a server is online. They never contain a Steam ID.
+- What someone with the admin password does to their own server.
+- Cheating, item duplication and other exploits in How to Fish itself. Report those to the game's developer.
+- Vulnerabilities in the game or in BepInEx. Report those to their own projects.

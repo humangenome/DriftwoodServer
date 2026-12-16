@@ -1,33 +1,41 @@
 name: Bug report
-description: Something is broken in DriftwoodServer or the Driftwood host mod
+description: Something is broken in DriftwoodServer or its host mod
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: >
+        Bugs in the **Driftwood app** belong on
+        [Driftwood](https://github.com/HumanGenome/Driftwood/issues).
   - type: input
     id: version
     attributes:
-      label: Version
-      description: The version reported in the log line the supervisor prints at start.
-      placeholder: "0.1.0"
+      label: DriftwoodServer version
+      description: >
+        The number in the zip's file name, or `pluginVersion` in `host-state\status.json`.
+      placeholder: "DriftwoodServer-x.y.z.zip"
     validations:
       required: true
   - type: input
     id: gameversion
     attributes:
-      label: Game build
-      description: The How to Fish version, and the Steam build id if you have it.
+      label: How to Fish version
+      description: >
+        `gameVersion` in `host-state\status.json`, and the Steam build number if you have it.
     validations:
       required: true
   - type: textarea
     id: what
     attributes:
       label: What happened
+      description: What you did, what happened, and what you expected instead.
     validations:
       required: true
   - type: textarea
     id: bootreport
     attributes:
-      label: Boot report
+      label: Status and log
       description: >
-        The patch-plan block from the start of the log, plus host-ready.json if you have it.
-        These two answer most questions on their own.
+        Paste `host-state\status.json`, and the lines around the error from `host-state\unity.log`.
+        Remove IP addresses and player names first.
       render: text

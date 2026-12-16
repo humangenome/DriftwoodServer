@@ -1,27 +1,25 @@
 # Contributing to DriftwoodServer
 
-Thanks for taking the time. This repo holds the dedicated-server supervisor and the host mod for
-How to Fish.
+This repo holds DriftwoodServer.exe and DriftwoodHost, the BepInEx mod that runs How to Fish as a dedicated server.
 
-## Before you open a PR
+## Reporting a bug
 
-- `dotnet test src/DriftwoodServer.Tests/DriftwoodServer.Tests.csproj -c Release` must pass.
-- `dotnet build -c Release` must be warning-free. Warnings are errors in the supervisor.
-- The host mod compiles against the game's own assemblies. Game binaries are never committed; point
-  `-p:ManagedDir=` at your own install.
+[Open an issue](https://github.com/HumanGenome/DriftwoodServer/issues). Bugs in the player app go to the [Driftwood repo](https://github.com/HumanGenome/Driftwood/issues).
 
-## Things this codebase will not accept
+## Before you open a pull request
 
-- **A check that passes when it cannot make its decision.** If a verifier cannot read what it needs,
-  it fails. Write down which direction is safe for a new check and why.
-- **A caught exception treated as a handled one.** If you add a swallow, it goes through
-  `SwallowCounter` so its rate is visible and alarmed on.
-- **A patch applied without being resolved first.** Add the target to the patch plan with a
-  necessity and a reason; do not call `Harmony.Patch` directly.
-- **A player count invented out of nothing.** Unknown is `-1`. Zero means the world is running and
-  genuinely empty.
-- **A game binary, a host IP, a panel path or a customer identifier** anywhere in the tree.
+- `dotnet test src/DriftwoodServer.Tests/DriftwoodServer.Tests.csproj -c Release` passes.
+- `dotnet build src/DriftwoodServer/DriftwoodServer.csproj -c Release` has no warnings. Warnings are errors there.
+- If you changed the mod, `tools/ci/check-game-build.sh "<How to Fish>/How to Fish_Data/Managed"` passes against your own copy of the game.
 
-## Reporting a security issue
+## What we look for
 
-See `.github/SECURITY.md`. Please do not open a public issue for a vulnerability.
+- **Checks fail when they can't decide.** If a check can't read what it needs, it refuses. It never passes.
+- **Swallowed exceptions are counted.** They go through `SwallowCounter`, so a repeating error shows up.
+- **Patches go through the patch plan.** Add the target with a reason and whether the server can run without it. Don't call `Harmony.Patch` directly.
+- **An unknown player count is `-1`, never `0`.** Zero means the world is running and nobody is on.
+- **No game files, real IP addresses or personal details** anywhere in the repo.
+
+## Security problems
+
+Report them privately, never in a public issue. See [SECURITY.md](.github/SECURITY.md).
