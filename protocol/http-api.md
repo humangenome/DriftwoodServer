@@ -135,7 +135,7 @@ Version, phase, reason, port, slots, world and `roster` (`"<SteamID64>:<name>"`)
   "islandRadius": 55,
   "uptimeSeconds": 4210.5,
   "positions": [
-    { "id": "76561190000100001", "name": "Wren", "connected_seconds": 412, "x": -196.9, "y": -1, "z": 612 }
+    { "id": "<SteamID64>", "name": "Wren", "connected_seconds": 412, "x": -196.9, "y": -1, "z": 612 }
   ]
 }
 ```
@@ -186,7 +186,7 @@ A command that's refused or unknown also answers `200`, with `"ok": false` and t
 How to Fish doesn't tell the server which Steam account is joining. The Driftwood app and the DriftwoodConnect mod send it here before the player spawns, so each player loads their own character.
 
 ```json
-{ "clientId": "3", "steamId": "76561190000100001", "name": "Wren", "ticket": "<hex>" }
+{ "clientId": "3", "steamId": "<SteamID64>", "name": "Wren", "ticket": "<hex>" }
 ```
 
 `clientId` and `steamId` are numbers sent as text. `ticket` is optional: a Steam Web API ticket from the player's own Steam, made with `SteamUser.GetAuthTicketForWebApi("driftwood")`, as hex and up to 3,000 characters.
@@ -259,7 +259,7 @@ Players type these into How to Fish's own chat:
 [
   {
     "rank": 1,
-    "steamId": "76561190000100001",
+    "steamId": "<SteamID64>",
     "name": "Wren",
     "catches": 12,
     "earnings": 3450,
