@@ -15,7 +15,7 @@ namespace DriftwoodHost
 	// the first line throws, so the second line - the one meant to remove exactly that projectile -
 	// never runs. The projectile stays in the list and throws again on every physics step, and the
 	// throw also aborts the rest of FixedUpdate's loop, so every projectile after it in that loop
-	// stops moving and hitting for as long as somebody is aboard. Measured on canary 219989
+	// stops moving and hitting for as long as somebody is aboard. Measured on a test server
 	// 2026-10-27: after a player died in their own dynamite blast, 13,968 copies of the error in
 	// about three minutes (about 100 a second, 4.2 MB of log), stopping only when the world paused.
 	//
